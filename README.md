@@ -1,4 +1,4 @@
-# Telegram Auto Download Bot v3.13.1
+# Telegram Auto Download Bot v3.13.2
 
 A high-performance Telegram bot that automatically downloads and backs up media from forwarded messages, media groups, and replies. Supports both CLI and GUI with interactive folder navigation, download-record tracking, and real-time progress.
 
@@ -74,7 +74,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
 
 ### ✅ Recommended: Windows Installer
 
-1. **Download** `TelegramAutoDownload-Setup-v3.13.1.exe` from Releases  
+1. **Download** `TelegramAutoDownload-Setup-v3.13.2.exe` from Releases  
 2. **Install** — No Python required  
 3. **Launch** the app, configure API credentials in GUI  
 4. **Run** the bot (minimizes to system tray)
@@ -208,7 +208,7 @@ The bot fetches metadata (title, duration, size), then shows the folder selectio
 
 ## 🐦 X Account Download
 
-Send an account URL (`https://x.com/<user>`, also `/media`, `/with_replies`, `/tweets`). The bot scans the account with gallery-dl (Firefox cookies, ~3,200 post timeline limit; large accounts can take several minutes) and replies with counts: 文章 N 篇 (含媒體 M 篇) / 影片 N 部 / 照片 N 張. Retweets are excluded.
+Send an account URL (`https://x.com/<user>`, also `/media`, `/with_replies`, `/tweets`). The bot scans the account with gallery-dl (Firefox cookies, ~3,200 post timeline limit; large accounts can take several minutes) and replies with counts: 文章 N 篇 (含媒體 M 篇) / 影片 N 部 / 照片 N 張. Retweets are excluded. Keep gallery-dl up to date (the installer build does it; from source run `pip install --upgrade gallery-dl`), X changes often.
 
 Then choose a mode with the inline buttons:
 

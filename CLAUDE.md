@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Telegram bot (v3.13.1) that automatically downloads media files from forwarded messages and their replies to the server for backup purposes. Features a professional GUI application with Windows installer, per-file download records (hidden sidecars, no database, v3.3.0) for download history and duplicate prevention, inline-keyboard folder navigation with path history, and uses both Telegram Bot API (python-telegram-bot) and Telegram Client API (Telethon) for comprehensive functionality.
+This is a Telegram bot (v3.13.2) that automatically downloads media files from forwarded messages and their replies to the server for backup purposes. Features a professional GUI application with Windows installer, per-file download records (hidden sidecars, no database, v3.3.0) for download history and duplicate prevention, inline-keyboard folder navigation with path history, and uses both Telegram Bot API (python-telegram-bot) and Telegram Client API (Telethon) for comprehensive functionality.
 
 ## Development Commands
 
@@ -92,7 +92,7 @@ setup_build_env.bat
 - **web/x_profile_downloader.py**: X account downloader (gallery-dl scan + media download + Playwright screenshots, v2.5.0)
 
 ### Windows Installer Components
-- **package_windows.bat**: Complete build automation script (v1.0.0)
+- **package_windows.bat**: Complete build automation script (v1.0.0); v3.13.2: step 4 runs `pip install --upgrade yt-dlp gallery-dl pyinstaller` on every build (the reused build_env kept an old gallery-dl that could not read X)
 - **telegram_bot.spec**: PyInstaller configuration for executable creation (v1.0.0); v3.5.0: hiddenimport `library.recognize` and (v3.6.0) `library.people`, (v3.6.1) `src.diagnostics`, (v3.10.0) `web.post_text`, (v3.11.0) `web.avple_downloader`, and `library/models` (face models, not in git) is added to `datas` only when it holds `.onnx` files; v3.11.0: `collect_submodules('curl_cffi')` + `_cffi_backend` hiddenimports, `collect_data_files` / `collect_dynamic_libs('curl_cffi')` (a `binaries` list is passed to Analysis; the libcurl-impersonate DLL is bundled) and `'cffi'` in excludes: the cffi package installed with curl_cffi is reached only through optional `import cffi` in scipy / pywin32-ctypes, analysing it pulled setuptools -> distutils (excluded) and failed the build with 'Target module "distutils" already imported as ExcludedModule'; curl_cffi only needs `_cffi_backend`
 - **installer.iss**: Inno Setup installer configuration (v1.0.0)
 - **create_version_info.py**: Version information generator for Windows executable (v1.0.0)
@@ -213,7 +213,7 @@ Downloads media and/or screenshots of a whole X account (v2.5.0). v3.10.0: `Medi
 - `start_flow(username, user_id, processing_msg)`: Scans the account with gallery-dl (in-process `gallery_dl.job.DataJob`, Firefox cookies; ~3,200 post limit; retweets excluded), replies with post/video/photo counts and the mode buttons (`xp_media`, `xp_both`, `xp_shot`)
 - `on_mode_chosen(mode, user_id, message, folder_navigator)`: Stores the mode, shows the folder keyboard (`url_type = 'x_profile'`)
 - `download(user_id, dest_dir, processing_msg)`: Output to `<folder>/x_<username>/` (screenshots in `screenshots/`); media concurrent (5), named `<tweetid>_<n>.<ext>`, deduped by file existence and record id `xprofile_<tweetid>_<n>`; screenshots via Playwright Chromium (3 concurrent); posts without media are never downloaded/screenshotted
-- Notes: gallery-dl must run in-process (frozen exe's `sys.executable` is the app, so `python -m gallery_dl` fails). Requires being logged in to X in Firefox. Screenshots need Chromium: use the GUI Install button (or `playwright install chromium` from source); not bundled by PyInstaller, media download works without it
+- Notes: gallery-dl must run in-process (frozen exe's `sys.executable` is the app, so `python -m gallery_dl` fails). Requires being logged in to X in Firefox. v3.13.2: the `cookies` option of `_scan_blocking()` must be a list (`[COOKIE_BROWSER]`; gallery-dl 1.32+ ignores a tuple, a str is read as a cookies.txt path) and gallery-dl must be >= 1.32.21 (`requirements.txt`; 1.32.15 fails on X's `ondemand.s` key), `package_windows.bat` keeps it latest. Screenshots need Chromium: use the GUI Install button (or `playwright install chromium` from source); not bundled by PyInstaller, media download works without it
 
 #### `LibraryServer` / `Library` (library/, v3.0.0)
 Web video library (watch and manage downloaded videos in a browser; Telegram/system settings stay in the Windows app):

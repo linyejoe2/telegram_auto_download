@@ -88,7 +88,9 @@ class XProfileDownloader:
 
         config.clear()
         config.set(('extractor', 'twitter'), 'text-tweets', True)
-        config.set((), 'cookies', (COOKIE_BROWSER,))
+        # a list (= [browser, profile, keyring, container]): gallery-dl 1.32+ rejects a tuple ("Expected 'dict',
+        # 'list', or 'str'") and then loads no cookies at all -> AuthRequired; a str would be a cookies.txt path
+        config.set((), 'cookies', [COOKIE_BROWSER])
         data_job = job.DataJob(f'https://x.com/{username}/tweets', file=None)
         data_job.run()
         messages = data_job.data

@@ -1,5 +1,10 @@
 # ChangeLog
 
+## [3.13.2] - 2026-12-02 - X Account Scan Fix
+### Fixed
+- X account scan failed with 「❌ 掃描失敗: AuthRequired: authenticated cookies needed to access this timeline」 even when logged in to X in Firefox: gallery-dl 1.32+ checks the type of its `cookies` option and ignored the tuple `('firefox',)` (no cookies loaded); `x_profile_downloader.py` `_scan_blocking()` now passes a list `[COOKIE_BROWSER]`
+- gallery-dl 1.32.15 could no longer read X's web client ("Failed to extract 'ondemand.s' key"): `requirements.txt` now `gallery-dl>=1.32.21`, and `package_windows.bat` step 4 upgrades gallery-dl on every build with yt-dlp and pyinstaller (the reused `build_env` kept the old version); from source run `pip install --upgrade gallery-dl`
+
 ## [3.13.1] - 2026-12-02 - Web Library Icon
 ### Added
 - The web library has its own icon (pink rounded square, white play button and progress bar) instead of the browser's default: tab icon (`icon.svg`, `favicon.ico`), iOS home screen (`apple-touch-icon.png`), Android "add to home screen" (`manifest.webmanifest` name 影片庫, `icon-192.png` / `icon-512.png`); files in `frontend/public/` (served at `/library/<name>`, no login), linked from `frontend/index.html`; `create_web_icons.py` regenerates the PNG / ICO / manifest from the SVG's geometry

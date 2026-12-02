@@ -19,7 +19,7 @@ set "FRESH=0"
 if /i "%~1"=="fresh" set "FRESH=1"
 
 REM ===== Version constant =====
-set "APP_VERSION=3.13.1"
+set "APP_VERSION=3.13.2"
 REM ============================
 
 set "EXE_PATH=dist\TelegramAutoDownload\TelegramAutoDownload.exe"
@@ -93,10 +93,11 @@ if errorlevel 1 (
     call :fail "Failed to install requirements.txt."
     goto :end
 )
-REM yt-dlp must be latest: X/YouTube change their APIs often and old versions break
-python -m pip install --upgrade yt-dlp pyinstaller
+REM yt-dlp and gallery-dl must be latest: X/YouTube change their APIs often and old versions break
+REM (gallery-dl 1.32.15 could no longer read X's web client: "Failed to extract 'ondemand.s' key")
+python -m pip install --upgrade yt-dlp gallery-dl pyinstaller
 if errorlevel 1 (
-    call :fail "Failed to install yt-dlp / pyinstaller."
+    call :fail "Failed to install yt-dlp / gallery-dl / pyinstaller."
     goto :end
 )
 
