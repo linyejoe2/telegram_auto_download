@@ -1,4 +1,4 @@
-# Telegram Auto Download Bot v3.12.0
+# Telegram Auto Download Bot v3.13.1
 
 A high-performance Telegram bot that automatically downloads and backs up media from forwarded messages, media groups, and replies. Supports both CLI and GUI with interactive folder navigation, download-record tracking, and real-time progress.
 
@@ -65,13 +65,16 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
 - **Descriptions for link downloads (v3.10.0)**  
   X, Pornhub and YouTube downloads and X account downloads now save the post text as the file's 描述 too (X: the tweet text, YouTube: the video description, Pornhub: the video title), shown and searchable in the web library like Telegram message text.
 
+- **Video page actors (v3.13.0)**  
+  For Pornhub and avple.tv links the 主演 / 系列 step shows the actors listed on the video page and a 🎬 使用影片資訊 button that uses them as 主演 in one tap (or type your own names, e.g. Chinese names).
+
 ---
 
 ## 🚀 Quick Start
 
 ### ✅ Recommended: Windows Installer
 
-1. **Download** `TelegramAutoDownload-Setup-v3.12.0.exe` from Releases  
+1. **Download** `TelegramAutoDownload-Setup-v3.13.1.exe` from Releases  
 2. **Install** — No Python required  
 3. **Launch** the app, configure API credentials in GUI  
 4. **Run** the bot (minimizes to system tray)
@@ -179,11 +182,14 @@ Line 1 = 主演 (several names separated by `,` `，` `、` `/` `;` `&`), line 2
 
 | Button | Action |
 |---|---|
+| `🎬 使用影片資訊：主演：…` | (v3.13.0) Pornhub / avple.tv only: use the actors listed on the video page as 主演 and start the download (shown only when the page lists actors) |
 | `🕐 主演：… ｜ 系列：…` | Reuse one of the 3 latest combinations (up to 5 are remembered) |
 | `⏭ 跳過，直接下載` | Download without tags |
 | `❌ 取消（不下載）` | Cancel this item |
 
 No answer within 10 minutes downloads without tags. The tags are written into every downloaded file's record (主演 is merged with existing ones, 系列 is set), so the web library and 人物資料庫 show them; it works for forwards, albums, t.me links, YouTube / X / Pornhub / avple.tv, X accounts, `/chats` and the startup scan. Files skipped as already downloaded and re-downloads from 下載紀錄 are not tagged.
+
+For Pornhub (the page's Pornstars) and avple.tv (the page's actors) the prompt also shows 「🎬 影片頁面上的主演：…」 (v3.13.0); tapping `🎬 使用影片資訊` uses those names (no 系列, neither site has one), nothing is added unless you tap it.
 
 ## 🌐 URL Video Download
 
@@ -196,7 +202,7 @@ Send any supported video URL directly to the bot (no forwarding needed):
 | Pornhub | `https://www.pornhub.com/view_video.php?viewkey=...` · `interstitial?viewkey=...` · any Pornhub domain (www / cn / jp ..., pornhubpremium, `.org`) |
 | avple.tv | `https://avple.tv/video/<id>` |
 
-The bot fetches metadata (title, duration, size), then shows the folder selection keyboard. After confirming, it downloads the video, computes a perceptual hash for duplicate detection, and records it.
+The bot fetches metadata (title, duration, size), then shows the folder selection keyboard. After confirming, it downloads the video, computes a perceptual hash for duplicate detection, and records it. For Pornhub and avple.tv the actors on the video page can be applied as 主演 with one button (v3.13.0).
 
 > **Note:** X and Pornhub downloads use Firefox browser cookies for authentication. Make sure you are logged in to those sites in Firefox on the same machine. avple.tv (v3.11.0) needs no cookies: its page is read with `curl_cffi` (installed by `requirements.txt`; from source run `pip install curl_cffi`) and the video stream is downloaded with yt-dlp; the folder prompt shows title, actors, length and tags, and the description holds the title, actors and tags.
 
@@ -255,6 +261,7 @@ Send `/files` (owner only; also in the Telegram command menu) to browse the down
 A browser app (v3.0.0) for watching and managing the videos in your downloads folder. Telegram and system settings stay in the Windows app.
 
 - **Setup:** open the GUI **Web Library** tab, set a password (at least 8 characters, stored only as a hash), choose the port (default 8765) and access (any location `0.0.0.0` / this PC only), then click **Start** (tick **Start on launch** to run it with the app; `main.py --cli` also starts it when `WEB_ENABLED=1`). **Open in Browser** or use the URLs shown in the tab, e.g. `http://localhost:8765/library/` (v3.1.1: the library lives under `/library`; the site root `/` is an empty page). Changing the password logs out every session; 5 wrong passwords lock that client for 15 minutes.
+- **Icon (v3.13.1):** the library has its own pink play-button icon in the browser tab, and can be added to a phone's home screen (iOS / Android) with it.
 - **Remote access:** the library speaks plain HTTP, so for access from outside put it behind an HTTPS tunnel (Cloudflare Tunnel or Tailscale are recommended) or use port forwarding at your own risk.
 - **Versions (v3.1.0):** videos whose lengths differ by at most 3 s are compared on their first, middle and last screenshots (grayscale SSIM); if the mean similarity reaches the threshold (default 70 %, set under **Same-video similarity** in the Web Library tab) they are grouped as versions of one video. The library shows a group once (best quality, "N 個版本" badge); the video page has a 版本 box to switch 線路 (playback continues at the same time) and 「從群組移出」 to split a wrong match (never grouped again). 標題 / 主演 / 系列 are shared by the group. The whole library is checked when the web library starts; a new download that matches is grouped automatically and the bot sends a Telegram notice. Videos with Chinese (non-ASCII) folder or file names are compared too (v3.4.6).
 - **Folder tree (v3.0.1):** the left side lists every folder with video counts; click to browse, `＋ 新增` adds a folder, drag a video or folder onto a folder to move it, right-click (or `⋯`) a folder to rename / add a sub folder / delete it (empty only) and right-click a video to open, rename, go to its folder or delete. Moved and renamed videos keep their info and screenshots.

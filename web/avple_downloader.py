@@ -204,6 +204,7 @@ class AvpleDownloader:
         state = folder_navigator.get_user_state(user_id)
         state.pending_url = url
         state.url_type = 'avple'
+        folder_navigator.set_site_actors(user_id, info['actors'])   # 「🎬 使用影片資訊」 at the 主演 step
 
         lines = [f"🎬 {preview}"]
         if info['actors']:

@@ -1,5 +1,14 @@
 # ChangeLog
 
+## [3.13.1] - 2026-12-02 - Web Library Icon
+### Added
+- The web library has its own icon (pink rounded square, white play button and progress bar) instead of the browser's default: tab icon (`icon.svg`, `favicon.ico`), iOS home screen (`apple-touch-icon.png`), Android "add to home screen" (`manifest.webmanifest` name 影片庫, `icon-192.png` / `icon-512.png`); files in `frontend/public/` (served at `/library/<name>`, no login), linked from `frontend/index.html`; `create_web_icons.py` regenerates the PNG / ICO / manifest from the SVG's geometry
+
+## [3.13.0] - 2026-12-02 - Video Page Actors
+### Added
+- Pornhub and avple.tv downloads offer the actors listed on the video page at the 主演 / 系列 step: the prompt shows 「🎬 影片頁面上的主演：A、B」 and a first button `🎬 使用影片資訊：主演：…` (`fn_tsite`) that uses those names as 主演 (no 系列: neither site has one) and starts the download; they also join the 🕐 recent combinations. Typing your own names or `⏭ 跳過` still works, nothing is added automatically, no button when the page lists no actors; Telegram / YouTube / X are unchanged, `♻️ 套用上一個` still skips the step
+- Sources: Pornhub = yt-dlp `cast` (already in the info fetched by `start_flow()`, no extra request), avple.tv = `fetch_info()['actors']` (`FolderNavigator.set_site_actors()`, `NavigationState.site_tags`, called by `p_downloader.py` / `avple_downloader.py` `start_flow()`; `bot.py` `_confirm_selection()` -> `_ask_tags_then(..., site_tags)`, `_tag_prompt_text()` / `_tag_prompt_markup()`, `_handle_tag_callback()`)
+
 ## [3.12.0] - 2026-12-02 - Parallel Downloads
 ### Added
 - Downloads run in parallel: the folder selector + 主演 / 系列 prompt is still asked one item at a time, but once answered the download goes to a download slot and the next item is asked right away (before, the next selector appeared only after the previous download finished); up to `PARALLEL_DOWNLOADS` (default 3, 1..10, read at every start, GUI Configuration > Downloads > "Parallel downloads") run together, but only one Telegram download at a time (shared account rate limit; a long `/chats` download holds that slot, link downloads (YouTube / X / Pornhub / avple / X account) pass it) (`bot.py` `DownloadJob`, `_schedule()` / `_dispatch()` / `_job_fits()` / `_run_job()`, `config.get_parallel_downloads()`, `ui.py` `save_parallel_downloads()`)

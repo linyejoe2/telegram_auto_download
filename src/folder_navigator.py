@@ -28,6 +28,8 @@ class NavigationState:
     pending_url: str = None         # 待下載的 URL（非 Telegram 媒體）
     url_type: str = None            # URL 類型，例如 'youtube'
     pending_job: object = None      # async job(folder, message) run after the folder is confirmed (/chats)
+    site_tags: dict = None          # 主演 from the video page (Pornhub cast / avple actors), offered as
+                                    # 「🎬 使用影片資訊」 at the 主演 / 系列 step (v3.13.0)
 
     def __post_init__(self):
         if self.pending_messages is None:
@@ -187,7 +189,14 @@ class FolderNavigator:
         state.awaiting_folder_name = False
         state.current_path = ""
         state.nav_message = None
+        state.site_tags = None          # a link downloader sets it again right after (set_site_actors)
         return self._generate_folder_ui(state)
+
+    def set_site_actors(self, user_id: int, actors) -> None:
+        """主演 listed on the video page (no 系列: the sites have no such field), offered at the tag step."""
+        from src.download_tags import normalize
+        self.get_user_state(user_id).site_tags = normalize(
+            {'actors': [a for a in actors or [] if isinstance(a, str)], 'series': ''})
 
     def navigate_into(self, user_id: int, folder_index: int) -> Tuple[str, InlineKeyboardMarkup]:
         state = self.get_user_state(user_id)

@@ -117,6 +117,8 @@ class PDownloader:
         state = folder_navigator.get_user_state(user_id)
         state.pending_url = url
         state.url_type = 'pornhub'
+        # the page's Pornstars (yt-dlp `cast`), offered as 「🎬 使用影片資訊」 at the 主演 / 系列 step
+        folder_navigator.set_site_actors(user_id, info.get('cast'))
 
         info_text = (
             f"🎬 {preview}\n"

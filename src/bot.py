@@ -470,7 +470,7 @@ class TelegramMediaBot:
             await self._cancel_current(user_id, query.message)
             return
 
-        if data == "fn_tskip" or data.startswith("fn_tag:"):     # 主演 / 系列 step (after the folder)
+        if data in ("fn_tskip", "fn_tsite") or data.startswith("fn_tag:"):     # 主演 / 系列 step (after the folder)
             await self._handle_tag_callback(user_id, query)
             return
 
@@ -1106,6 +1106,7 @@ class TelegramMediaBot:
         state = nav.get_user_state(user_id)
         pending_url, url_type = state.pending_url, state.url_type
         pending_job = state.pending_job
+        site_tags = state.site_tags         # 主演 from the Pornhub / avple page (v3.13.0)
 
         display_path, _ = nav.confirm_selection(user_id)
         pending = list(nav.get_pending_messages(user_id))
@@ -1137,26 +1138,27 @@ class TelegramMediaBot:
             return
 
         item.future.set_result(self._ask_tags_then(item, message, display_path, selected_folder,
-                                                   kind, runner, preset_tags))
+                                                   kind, runner, preset_tags, site_tags))
 
     # ---------------------- 主演 / 系列 before downloading (v3.9.0) ----------------------
     TAG_TIMEOUT = 10 * 60   # no answer: download without 主演 / 系列
 
     def _ask_tags_then(self, item: FlowItem, message, display_path: str, folder: str, kind: str, runner,
-                       preset_tags=_ASK):
+                       preset_tags=_ASK, site_tags=None):
         """Runner for the queue worker: ask for 主演 / 系列 (one message, two lines) or 跳過 (unless
         `preset_tags` is given), then hand the download to the download slots with them set, so every
-        file it records gets them (src/download_tags.py). Returns as soon as it is scheduled."""
+        file it records gets them (src/download_tags.py). Returns as soon as it is scheduled.
+        `site_tags` (主演 listed on the Pornhub / avple page) is offered as 「🎬 使用影片資訊」."""
         user_id = item.user_id
 
         async def ask_and_schedule():
             if preset_tags is _ASK:
                 answer = asyncio.get_running_loop().create_future()
                 recent = self.folder_navigator.get_tag_history(user_id)[:3]
-                self._tag_prompts[user_id] = {'answer': answer, 'recent': recent}
+                self._tag_prompts[user_id] = {'answer': answer, 'recent': recent, 'site': site_tags}
                 try:
-                    await message.edit_text(self._tag_prompt_text(display_path),
-                                            reply_markup=self._tag_prompt_markup(recent))
+                    await message.edit_text(self._tag_prompt_text(display_path, site_tags),
+                                            reply_markup=self._tag_prompt_markup(recent, site_tags))
                     tags = await asyncio.wait_for(answer, self.TAG_TIMEOUT)
                 except asyncio.TimeoutError:
                     tags = None
@@ -1257,10 +1259,13 @@ class TelegramMediaBot:
         return [j.item for j in (*self._jobs_waiting, *self._jobs_running) if j.item is not None]
 
     @staticmethod
-    def _tag_prompt_text(display_path: str) -> str:
+    def _tag_prompt_text(display_path: str, site_tags=None) -> str:
+        site = download_tags.describe(site_tags)
         return (
             f"📁 已確認存放位置: {display_path}\n\n"
-            "🎭 要加上主演 / 系列嗎？直接發送一則訊息：\n"
+            + (f"🎬 影片頁面上的{site}\n按「🎬 使用影片資訊」直接套用，或自己輸入（例如改成中文名）\n\n"
+               if site else "")
+            + "🎭 要加上主演 / 系列嗎？直接發送一則訊息：\n"
             "第一行：主演（多位用逗號或頓號分隔）\n"
             "第二行：系列（可省略）\n\n"
             "例如：\n王小明、陳小美\n夏日海灘\n\n"
@@ -1268,8 +1273,12 @@ class TelegramMediaBot:
         )
 
     @staticmethod
-    def _tag_prompt_markup(recent: list) -> InlineKeyboardMarkup:
+    def _tag_prompt_markup(recent: list, site_tags=None) -> InlineKeyboardMarkup:
         keyboard = []
+        if download_tags.describe(site_tags):
+            label = f"🎬 使用影片資訊：{download_tags.describe(site_tags)}"
+            keyboard.append([InlineKeyboardButton(label[:40] + ('…' if len(label) > 40 else ''),
+                                                  callback_data="fn_tsite")])
         for i, tags in enumerate(recent):
             label = f"🕐 {download_tags.describe(tags)}"
             keyboard.append([InlineKeyboardButton(label[:40] + ('…' if len(label) > 40 else ''),
@@ -1289,7 +1298,9 @@ class TelegramMediaBot:
     async def _handle_tag_callback(self, user_id: int, query):
         data = query.data
         tags = None
-        if data.startswith("fn_tag:"):
+        if data == "fn_tsite":              # 🎬 使用影片資訊 (Pornhub / avple page, v3.13.0)
+            tags = self._tag_prompts.get(user_id, {}).get('site')
+        elif data.startswith("fn_tag:"):
             recent = self._tag_prompts.get(user_id, {}).get('recent') or []
             try:
                 tags = recent[int(data[7:])]
