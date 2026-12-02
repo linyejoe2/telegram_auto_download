@@ -533,7 +533,7 @@ class TelegramMediaBot:
                                 processing_msg, self.folder_navigator),
                     )
                 else:
-                    await msg.reply_text("❌ 不支援的連結類型，目前支援 YouTube 及 X (Twitter) 網址")
+                    await msg.reply_text(f"❌ 不支援的連結類型，目前支援 {url_parser.SUPPORTED_TEXT} 網址")
                 return
 
         # require forwarded message
@@ -541,7 +541,7 @@ class TelegramMediaBot:
             await msg.reply_text(
                 '請轉發一則訊息給我，我會備份該訊息及其所有回覆中的媒體文件到伺服器！\n\n'
                 '支援的媒體類型：照片、影片、GIF、音訊等\n\n'
-                '也可以直接發送 YouTube 網址進行下載'
+                f'也可以直接發送 {url_parser.SUPPORTED_TEXT} 網址進行下載'
             )
             return
         
@@ -1222,7 +1222,7 @@ class TelegramMediaBot:
             try:
                 text_url = url_parser.extract_url(getattr(m, 'message', '') or '')
                 url_type = url_parser.detect_type(text_url) if text_url else None
-                if url_type in ('youtube', 'x'):
+                if url_type in ('youtube', 'x', 'avple'):
                     if text_url not in seen_urls and not db.is_url_downloaded(text_url):
                         seen_urls.add(text_url)
                         units.append(('url', text_url, url_type))
@@ -1674,7 +1674,7 @@ class TelegramMediaBot:
         has_chat = record.get('chat_id') or record.get('candidate_chats')
         if not uid.startswith('xprofile_') and not is_url and not (has_chat and record.get('message_id')):
             return '這筆紀錄沒有來源頻道 / 訊息資訊，無法重新下載'
-        if is_url and not uid.startswith('xprofile_') and url_parser.detect_type(file_id) not in ('youtube', 'x', 'pornhub'):
+        if is_url and not uid.startswith('xprofile_') and url_parser.detect_type(file_id) not in ('youtube', 'x', 'pornhub', 'avple'):
             return '不支援重新下載這種連結'
         asyncio.run_coroutine_threadsafe(self._submit_redownload(record, replace), loop)
         return None

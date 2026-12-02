@@ -1,5 +1,19 @@
 # ChangeLog
 
+## [3.11.0] - 2026-12-02 - avple.tv Downloads
+### Added
+- Send an `https://avple.tv/video/<id>` link: new `web/avple_downloader.py` `AvpleDownloader` reads the page (curl_cffi impersonating Chrome, past the Cloudflare check; `__NEXT_DATA__`), builds the HLS stream URL like the site's player (mirror hosts read from the player script, built-in fallback, up to 8 tried) and downloads it with yt-dlp; the folder prompt shows title, actors, length and tags, the 描述 = title + 演員 + 標籤; startup scan / `/rescan` and 下載紀錄 re-download accept avple links (`url_parser.py` type `avple`, `bot.py`)
+- Unsupported-link replies and the help text list all sites through `url_parser.SUPPORTED_TEXT` (YouTube、X (Twitter)、P站、avple.tv)
+### Fixed
+- Pornhub links on any domain are accepted (www / m / cn / jp / de / rt ..., pornhubpremium, .com / .net / .org, `view_video.php` / interstitial with `viewkey`, `embed/`); before only two-letter subdomains matched, so `www.pornhub.com` links were refused and re-downloading interstitial records said 「不支援重新下載這種連結」; `p_downloader._interstitial_transfer()` keeps the link's own domain
+### Changed
+- New dependency `curl_cffi>=0.7.0` (`requirements.txt`; from source run `pip install curl_cffi`); `telegram_bot.spec` bundles it (hiddenimport `web.avple_downloader`, `collect_submodules` / data / libcurl-impersonate DLL, `_cffi_backend`) and excludes the `cffi` package, which pulled setuptools -> distutils and failed the build
+
+## [3.10.1] - 2026-11-27 - Whole-Picture Previews
+### Changed
+- Video page: the 9 screenshots keep their own shape (the video's width / height, or the first screenshot's size once loaded, so rotated phone videos fit) on black instead of being cropped to 16:9; portrait grids are limited to `max-w-xl` and centred (`VideoPage.jsx` `ShotGrid`)
+- Library card / list hover preview shows the whole picture: the clip is drawn in a fixed layer (`createPortal`) that grows from the cover to the clip's own shape, stays inside the window and follows the cover on scroll / resize; the 分類器 canvas keeps `contain` (`VideoCard.jsx` `PreviewVideo` `expand`, `fullBox()`)
+
 ## [3.10.0] - 2026-11-27 - Descriptions for X / Pornhub / YouTube
 ### Added
 - X, Pornhub and YouTube downloads and X account downloads now store the post text as the file's 描述 (like Telegram downloads since v3.4.0): X = the tweet text (trailing t.co links dropped), YouTube = the video description, Pornhub = the video title (yt-dlp gives no description), X account = each tweet's text for all its photos / videos; new `web/post_text.py` `from_info()` / `clean()`

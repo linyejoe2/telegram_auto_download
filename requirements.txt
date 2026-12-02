@@ -6,6 +6,7 @@ pystray>=0.19.4
 Pillow>=9.5.0
 cryptg>=0.3.1
 yt-dlp>=2024.1.0
+curl_cffi>=0.7.0  # avple.tv pages are behind a Cloudflare bot check (browser impersonation)
 # opencv-python>=4.8.0
 ImageHash>=4.3.1
 opencv-python-headless>=4.10.0

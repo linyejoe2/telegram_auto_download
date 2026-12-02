@@ -31,6 +31,31 @@ function remember(map, key, value) {
 const formOf = (v) => ({ _id: v.id, title: v.title, actors: v.actors, series: v.series, source: v.source, description: v.description || '' })
 const SWIPE_MIN = 60 // px a finger must travel to switch photo
 
+// the 9 screenshots in their own shape (portrait videos are not cropped to landscape). The shape comes
+// from the first screenshot once it loads (rotated phone videos are recorded landscape), until then from
+// the recorded size; portrait grids are kept narrower so the three rows stay on screen
+function ShotGrid({ video, shotTime, onPick }) {
+  const [ratio, setRatio] = useState(() => (video.width && video.height ? video.width / video.height : 16 / 9))
+  const portrait = ratio < 1
+  return (
+    <div className={`grid grid-cols-3 gap-2 ${portrait ? 'mx-auto max-w-xl' : ''}`}>
+      {video.shots.map((src, i) => (
+        <button key={src} onClick={() => onPick(i)} className="group relative overflow-hidden rounded-lg bg-black" title="從這裡開始播放">
+          <img
+            src={src}
+            alt=""
+            loading="lazy"
+            onLoad={i === 0 ? (e) => e.currentTarget.naturalHeight && setRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight) : undefined}
+            style={{ aspectRatio: ratio }}
+            className="w-full object-contain transition group-hover:scale-105"
+          />
+          <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[11px] tabular-nums">{fmtDuration(shotTime(i))}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export default function VideoPage({ guard, onLogout }) {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -467,14 +492,7 @@ export default function VideoPage({ guard, onLogout }) {
                 )}
               </div>
               {video.shots.length > 0 ? (
-                <div className="grid grid-cols-3 gap-2">
-                  {video.shots.map((src, i) => (
-                    <button key={src} onClick={() => setPlayFrom(shotTime(i))} className="group relative overflow-hidden rounded-lg" title="從這裡開始播放">
-                      <img src={src} alt="" loading="lazy" className="aspect-video w-full object-cover transition group-hover:scale-105" />
-                      <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[11px] tabular-nums">{fmtDuration(shotTime(i))}</span>
-                    </button>
-                  ))}
-                </div>
+                <ShotGrid key={video.id} video={video} shotTime={shotTime} onPick={(i) => setPlayFrom(shotTime(i))} />
               ) : (
                 <p className="text-sm text-neutral-500">{video.error ? '沒有截圖' : '截圖產生中…'}</p>
               )}

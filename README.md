@@ -1,4 +1,4 @@
-# Telegram Auto Download Bot v3.10.0
+# Telegram Auto Download Bot v3.11.0
 
 A high-performance Telegram bot that automatically downloads and backs up media from forwarded messages, media groups, and replies. Supports both CLI and GUI with interactive folder navigation, download-record tracking, and real-time progress.
 
@@ -24,7 +24,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
   Concurrent downloads (up to 5), real-time metrics, and progress display.
 
 - **🌐 URL Video Downloader**  
-  Send a YouTube, X (Twitter), or Pornhub link — the bot fetches metadata, lets you pick a folder, then downloads with live progress.
+  Send a YouTube, X (Twitter), Pornhub, or avple.tv link — the bot fetches metadata, lets you pick a folder, then downloads with live progress.
 
 - **🐦 X Account Download**  
   Send `https://x.com/<user>` — the bot scans the account, reports post/video/photo counts, then downloads all media and/or screenshots of posts.
@@ -54,7 +54,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
   The 🗂 分類器 page shows your 系列 as folder-style cards above the items that have none: drag an item (or a selection) onto a series to add it, create a new series by dropping on 「＋ 新系列」, rename a series with ✎. A series can also be renamed from the library page's 系列 filter.
 
 - **Hover preview & resizable classifier (v3.7.1)**  
-  Rest the mouse on a video card for 1 s (library or 分類器) to play a short muted preview clip; it is made on first use and cached beside the screenshots. The 分類器 divider between the series and the unclassified items can be dragged (double-click resets) and bigger series albums show more covers.
+  Rest the mouse on a video card for 1 s (library or 分類器) to play a short muted preview clip; it is made on first use and cached beside the screenshots (v3.10.1: in the library the preview grows to show the whole picture, portrait or wide; the video page's 9 screenshots keep their own shape instead of being cropped to 16:9). The 分類器 divider between the series and the unclassified items can be dragged (double-click resets) and bigger series albums show more covers.
 
 - **Classifier Canvas (v3.8.0)**  
   The 分類器's unclassified items are now a free canvas: every item shows its whole picture (portrait videos are no longer cropped) in neat rows. Drag items anywhere or onto a series, drag on empty space to box-select, scroll to pan, Shift + scroll or pinch to zoom (10 %–400 %), and use 「排列」 (最新加入 / 依標題) to tidy everything up again.
@@ -71,7 +71,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
 
 ### ✅ Recommended: Windows Installer
 
-1. **Download** `TelegramAutoDownload-Setup-v3.10.0.exe` from Releases  
+1. **Download** `TelegramAutoDownload-Setup-v3.11.0.exe` from Releases  
 2. **Install** — No Python required  
 3. **Launch** the app, configure API credentials in GUI  
 4. **Run** the bot (minimizes to system tray)
@@ -181,7 +181,7 @@ Line 1 = 主演 (several names separated by `,` `，` `、` `/` `;` `&`), line 2
 | `⏭ 跳過，直接下載` | Download without tags |
 | `❌ 取消（不下載）` | Cancel this item |
 
-No answer within 10 minutes downloads without tags. The tags are written into every downloaded file's record (主演 is merged with existing ones, 系列 is set), so the web library and 人物資料庫 show them; it works for forwards, albums, t.me links, YouTube / X / Pornhub, X accounts, `/chats` and the startup scan. Files skipped as already downloaded and re-downloads from 下載紀錄 are not tagged.
+No answer within 10 minutes downloads without tags. The tags are written into every downloaded file's record (主演 is merged with existing ones, 系列 is set), so the web library and 人物資料庫 show them; it works for forwards, albums, t.me links, YouTube / X / Pornhub / avple.tv, X accounts, `/chats` and the startup scan. Files skipped as already downloaded and re-downloads from 下載紀錄 are not tagged.
 
 ## 🌐 URL Video Download
 
@@ -191,11 +191,12 @@ Send any supported video URL directly to the bot (no forwarding needed):
 |---|---|
 | YouTube | `https://youtu.be/...` · `https://youtube.com/watch?v=...` · `/shorts/...` |
 | X / Twitter | `https://x.com/i/status/...` · `https://twitter.com/.../status/...` |
-| Pornhub | `https://www.pornhub.com/view_video.php?viewkey=...` · `interstitial?viewkey=...` |
+| Pornhub | `https://www.pornhub.com/view_video.php?viewkey=...` · `interstitial?viewkey=...` · any Pornhub domain (www / cn / jp ..., pornhubpremium, `.org`) |
+| avple.tv | `https://avple.tv/video/<id>` |
 
 The bot fetches metadata (title, duration, size), then shows the folder selection keyboard. After confirming, it downloads the video, computes a perceptual hash for duplicate detection, and records it.
 
-> **Note:** X and Pornhub downloads use Firefox browser cookies for authentication. Make sure you are logged in to those sites in Firefox on the same machine.
+> **Note:** X and Pornhub downloads use Firefox browser cookies for authentication. Make sure you are logged in to those sites in Firefox on the same machine. avple.tv (v3.11.0) needs no cookies: its page is read with `curl_cffi` (installed by `requirements.txt`; from source run `pip install curl_cffi`) and the video stream is downloaded with yt-dlp; the folder prompt shows title, actors, length and tags, and the description holds the title, actors and tags.
 
 ## 🐦 X Account Download
 
@@ -224,13 +225,13 @@ Send `/chats` (owner only; also in the Telegram command menu) to list the groups
 - **Skips what you have:** items already downloaded, including deleted ones, are skipped at scan time, before downloading, so running `/chats` on the same group again only fetches what is missing.
 - **Download:** files go straight into the chosen folder, 5 at a time, with progress every 5 seconds and a `⏹ 停止下載` button (the half-written file is removed). Only photos and videos (Telegram's filter) are included, not images sent as files.
 - **Resume:** a started download is saved in `<DOWNLOADS_PATH>/.tad/chat_jobs.json`; if the bot stops or the PC restarts, the next start queues it again ("⏯ 繼續上次未完成的下載"), rescans and continues, skipping what is already there. Stopping or finishing removes the job.
-- **Description (v3.4.0):** every Telegram download (forward, album, t.me link, startup scan / `/rescan`, `/chats`, re-download) stores the original message text as `description` in the file's hidden `.<file>.meta.json`: the message's own text, else the album caption, else the root post's text for replies. Since v3.10.0 X posts, Pornhub (the video title), YouTube (the video description) and X account downloads (the tweet text) store it too. Files downloaded before v3.4.0 (link downloads: before v3.10.0) have none.
+- **Description (v3.4.0):** every Telegram download (forward, album, t.me link, startup scan / `/rescan`, `/chats`, re-download) stores the original message text as `description` in the file's hidden `.<file>.meta.json`: the message's own text, else the album caption, else the root post's text for replies. Since v3.10.0 X posts, Pornhub (the video title), YouTube (the video description) and X account downloads (the tweet text) store it too; since v3.11.0 avple.tv (title, 演員, 標籤). Files downloaded before v3.4.0 (link downloads: before v3.10.0) have none.
 
 ## 🧾 Request Queue & Startup Scan
 
-The bot accepts forwarded posts, albums, X/YouTube links and X account links even while a download is running. Items wait in a serial queue (shown with their queue position); each gets its own folder selector, which appears only after the previous download finishes. Tap `❌ 取消` on a selector (or the X-account mode buttons) to skip an item; an unanswered selector times out after 30 minutes. The queue is kept in memory and is dropped when the bot stops.
+The bot accepts forwarded posts, albums, X/YouTube/avple.tv links and X account links even while a download is running. Items wait in a serial queue (shown with their queue position); each gets its own folder selector, which appears only after the previous download finishes. Tap `❌ 取消` on a selector (or the X-account mode buttons) to skip an item; an unanswered selector times out after 30 minutes. The queue is kept in memory and is dropped when the bot stops.
 
-On startup the bot checks the last `STARTUP_SCAN_COUNT` messages you sent it (default 30, `0` = off; also set in GUI Configuration > Bot Configuration > "Startup scan (messages)") against the download records and queues every forwarded channel post/album or X/YouTube link not yet downloaded, one item each. X account links are not scanned; forwards from supergroups/anonymous admins are skipped. Send `/rescan` (owner only, optional message count, e.g. `/rescan 50`) to run the same scan again at any time; items already in the queue are not added twice.
+On startup the bot checks the last `STARTUP_SCAN_COUNT` messages you sent it (default 30, `0` = off; also set in GUI Configuration > Bot Configuration > "Startup scan (messages)") against the download records and queues every forwarded channel post/album or X/YouTube/avple.tv link not yet downloaded, one item each. X account links are not scanned; forwards from supergroups/anonymous admins are skipped. Send `/rescan` (owner only, optional message count, e.g. `/rescan 50`) to run the same scan again at any time; items already in the queue are not added twice.
 
 **Telegram rate limit (v3.9.1):** when Telegram answers "Flood control exceeded" the bot cannot reply for a while. It pauses its messages to that chat, shows waiting items again and sends 下載完成 once the wait is over, and then rescans automatically so forwarded posts and YouTube / X links you sent meanwhile are queued. `t.me` links sent during the wait must be sent again.
 
@@ -241,7 +242,7 @@ Send `/files` (owner only; also in the Telegram command menu) to browse the down
 - **Folder video preview:** `🎞 預覽資料夾影片 (n)` sends one screenshot (at 15s) of every video in the current folder as albums of 10, captioned with the relative path, timestamp and source link; `🎞 預覽資料夾內所有影片 (n)` also includes sub folders (shown only when they add videos). `▶️ 下一頁（剩餘 n 部）` generates the next 10 below the previous albums and shows `已預覽 x/y 部影片`; unreadable videos are skipped.
 - **Folder photo loading (v2.7.3):** `🖼 載入照片 (n)` / `🖼 載入所有照片 (n)` (with sub folders) send the folder's photos as albums of 10 (caption: relative path, size, source link) with the same lazy `▶️ 下一頁`.
 
-- **Details & source link:** `/files <file path>` shows size, modified time, location, video duration/resolution and download time, plus its source and a `🔗 開啟來源` button (Telegram post `https://t.me/c/<channel>/<message>`, the original YouTube/X/Pornhub URL, or `https://x.com/i/status/<id>` for X account downloads; "未知" if the file has no download record).
+- **Details & source link:** `/files <file path>` shows size, modified time, location, video duration/resolution and download time, plus its source and a `🔗 開啟來源` button (Telegram post `https://t.me/c/<channel>/<message>`, the original YouTube/X/Pornhub/avple.tv URL, or `https://x.com/i/status/<id>` for X account downloads; "未知" if the file has no download record).
 - **Single-file preview (`🖼 預覽`):** images are sent as a photo; videos as an album of 3 screenshots (at 15s, the middle and 15s before the end; videos under 45s use 10%/50%/90%).
 - **Load video (`📤 載入影片`):** uploads the video to the chat with Telethon (up to 2 GB, no Bot API 50 MB limit). Videos over 500 MB or above 4000 kbps are compressed first with ffmpeg (H.265, 720p, 2000 kbps; ffmpeg must be in PATH or set `FFMPEG_PATH`). The compressed copy is saved as a hidden `.<name>.720p_h265.mp4` in the same folder (not shown in the viewer) and re-used next time.
 - **Delete (`🗑 刪除`):** asks for confirmation first. Only files and empty folders can be deleted. The download record is kept, so the startup scan will not download a deleted file again.

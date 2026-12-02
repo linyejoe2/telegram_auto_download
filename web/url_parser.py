@@ -41,11 +41,19 @@ def extract_x_username(url: str) -> Optional[str]:
     return None
 
 
-# Pornhub patterns (any region subdomain, view_video or interstitial)
+# Pornhub patterns: any subdomain (www, m, cn, jp, de, rt…, or none), pornhub / pornhubpremium on
+# .com / .net / .org (the hosts yt-dlp's extractor accepts); view_video, interstitial or embed.
+# (Before v3.11.0 only two-letter subdomains matched, so www.pornhub.com links were refused.)
 _PORNHUB_RE = re.compile(
-    r'https?://([a-z]{2}\.)?pornhub\.com/(view_video\.php\?viewkey=|interstitial\?viewkey=|embed/)[\w]+',
+    r'https?://([\w-]+\.)*pornhub(premium)?\.(com|net|org)/'
+    r'(view_video\.php\?(\S*&)?viewkey=|interstitial\?(\S*&)?viewkey=|embed/)[\w]+',
     re.IGNORECASE
 )
+
+# avple.tv video pages (v3.11.0)
+_AVPLE_RE = re.compile(r'https?://(www\.)?avple\.tv/video/\d+', re.IGNORECASE)
+
+SUPPORTED_TEXT = 'YouTube、X (Twitter)、P站、avple.tv'
 
 
 def extract_url(text: str) -> Optional[str]:
@@ -64,6 +72,8 @@ def detect_type(url: str) -> Optional[str]:
         return 'x'
     if _PORNHUB_RE.match(url):
         return 'pornhub'
+    if _AVPLE_RE.match(url):
+        return 'avple'
     if extract_x_username(url):
         return 'x_profile'
     return None
@@ -98,7 +108,12 @@ async def handle_url(url: str, url_type: str, user_id: int, processing_msg, fold
         await PDownloader().start_flow(url, user_id, processing_msg, folder_navigator)
         return True
 
-    await processing_msg.edit_text("❌ 不支援的連結類型，目前支援 YouTube、X (Twitter)、P站")
+    if url_type == 'avple':
+        from .avple_downloader import AvpleDownloader
+        await AvpleDownloader().start_flow(url, user_id, processing_msg, folder_navigator)
+        return True
+
+    await processing_msg.edit_text(f"❌ 不支援的連結類型，目前支援 {SUPPORTED_TEXT}")
     return False
 
 
@@ -130,5 +145,8 @@ async def download_confirmed(
     elif url_type == 'pornhub':
         from .p_downloader import PDownloader
         await PDownloader().download(url, selected_path, processing_msg)
+    elif url_type == 'avple':
+        from .avple_downloader import AvpleDownloader
+        await AvpleDownloader().download(url, selected_path, processing_msg)
     else:
         await processing_msg.edit_text(f"❌ 不支援的下載類型: {url_type}")

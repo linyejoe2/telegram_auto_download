@@ -51,8 +51,10 @@ def _interstitial_transfer(url: str) -> str:
         match = re.search(r"viewkey=([a-zA-Z0-9]+)", url)
         if match:
             viewkey = match.group(1)
-            # 統一回傳到 www 網域，避免部分地區網域解析問題
-            return f"https://www.pornhub.com/view_video.php?viewkey={viewkey}"
+            # 統一回傳到 www 網域，避免部分地區網域解析問題（保留 pornhub / pornhubpremium 與 .com / .net / .org）
+            site = re.search(r"(pornhub(?:premium)?\.(?:com|net|org))", url, re.IGNORECASE)
+            domain = site.group(1).lower() if site else "pornhub.com"
+            return f"https://www.{domain}/view_video.php?viewkey={viewkey}"
             
     # 如果網址不符合格式，回傳原始網址（防呆）
     return url

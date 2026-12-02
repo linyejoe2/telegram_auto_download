@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { dimensions, fmtBitrate, fmtDuration, fmtSize, MEDIA, releaseVideo, resolutionLabel, setDragItems } from '../api.js'
 
@@ -33,35 +34,109 @@ export function useHoverPreview(video) {
   }
 }
 
-// contain: the whole picture (分類器 canvas); otherwise it fills the cover like the screenshot
-export function PreviewVideo({ id, contain = false }) {
+// The whole clip at the cover's width (or height, for a picture wider than the cover), centred on the
+// cover and kept inside the window. The clip's own size counts, not the recorded one (rotated phone
+// videos are recorded landscape). null when the cover already shows the whole picture.
+function fullBox(cover, clipW, clipH) {
+  if (!clipW || !clipH || !cover.width || !cover.height) return null
+  const aspect = clipW / clipH
+  const boxAspect = cover.width / cover.height
+  if (Math.abs(aspect / boxAspect - 1) < 0.03) return null
+  let w = aspect < boxAspect ? cover.width : cover.height * aspect
+  let h = w / aspect
+  const margin = 8
+  const fit = Math.min(1, (window.innerWidth - 2 * margin) / w, (window.innerHeight - 2 * margin) / h)
+  w *= fit
+  h *= fit
+  const clamp = (v, size, room) => Math.max(margin, Math.min(v, room - size - margin))
+  return {
+    left: clamp(cover.left + (cover.width - w) / 2, w, window.innerWidth),
+    top: clamp(cover.top + (cover.height - h) / 2, h, window.innerHeight),
+    width: w,
+    height: h,
+  }
+}
+
+// contain: the whole picture inside the cover (分類器 canvas); expand: the cover stays cropped, but
+// while the clip plays it grows past the cover's top and bottom (portrait) or sides to show the whole
+// picture (library card / list view; back to the cover when the mouse leaves, which unmounts this);
+// otherwise it fills the cover like the screenshot
+export function PreviewVideo({ id, contain = false, expand = false }) {
   const ref = useRef(null)
+  const anchor = useRef(null)
   const [playing, setPlaying] = useState(false)
   const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    const el = ref.current
+  const [clip, setClip] = useState(null) // [width, height] of the clip once its metadata is in
+  const [box, setBox] = useState(null)
+  // a callback ref: with expand the <video> appears one render later (in the portal)
+  const attach = (el) => {
     if (el) el.muted = true // set before it loads so autoplay is allowed
-    return () => releaseVideo(el)
-  }, [])
+    ref.current = el || ref.current
+  }
+  useEffect(() => () => releaseVideo(ref.current), [])
+  // expand: the video sits in a fixed layer on <body> (the card clips its content); follow the cover
+  // while the page scrolls or resizes
+  useLayoutEffect(() => {
+    if (!expand) return
+    const place = () => {
+      const rect = anchor.current?.getBoundingClientRect()
+      if (!rect) return
+      const cover = { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+      setBox({ cover, full: clip ? fullBox(cover, clip[0], clip[1]) : null })
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [expand, clip])
   if (failed) return null
+  const spinner = !playing && (
+    <span aria-hidden className="pointer-events-none absolute bottom-1.5 right-1.5 h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+  )
+  const video = (className, style) => (
+    <video
+      ref={attach}
+      src={`${MEDIA}/${id}/preview.mp4`}
+      muted
+      autoPlay
+      loop
+      playsInline
+      disablePictureInPicture
+      onLoadedMetadata={(e) => setClip([e.currentTarget.videoWidth, e.currentTarget.videoHeight])}
+      onLoadedData={(e) => e.currentTarget.play().catch(() => {})}
+      onPlaying={() => setPlaying(true)}
+      onError={() => setFailed(true)}
+      style={style}
+      className={`pointer-events-none bg-black transition-opacity duration-300 ${playing ? 'opacity-100' : 'opacity-0'} ${className}`}
+    />
+  )
+  if (expand) {
+    const full = box?.full
+    const rect = full || box?.cover
+    return (
+      <>
+        <span ref={anchor} aria-hidden className="pointer-events-none absolute inset-0" />
+        {rect &&
+          createPortal(
+            video(`fixed z-20 ${full ? 'rounded-lg object-contain shadow-2xl shadow-black/70 ring-1 ring-white/15' : 'object-cover'}`, {
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              height: rect.height,
+            }),
+            document.body,
+          )}
+        {spinner}
+      </>
+    )
+  }
   return (
     <>
-      <video
-        ref={ref}
-        src={`${MEDIA}/${id}/preview.mp4`}
-        muted
-        autoPlay
-        loop
-        playsInline
-        disablePictureInPicture
-        onLoadedData={(e) => e.currentTarget.play().catch(() => {})}
-        onPlaying={() => setPlaying(true)}
-        onError={() => setFailed(true)}
-        className={`pointer-events-none absolute inset-0 h-full w-full bg-black ${contain ? 'object-contain' : 'object-cover'} transition-opacity duration-300 ${playing ? 'opacity-100' : 'opacity-0'}`}
-      />
-      {!playing && (
-        <span aria-hidden className="pointer-events-none absolute bottom-1.5 right-1.5 h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-      )}
+      {video(`absolute inset-0 h-full w-full ${contain ? 'object-contain' : 'object-cover'}`)}
+      {spinner}
     </>
   )
 }
@@ -143,7 +218,7 @@ export default function VideoCard({ video, search, onMenu, selecting, selected, 
             {placeholder(video)}
           </div>
         )}
-        {preview.on && <PreviewVideo id={video.id} />}
+        {preview.on && <PreviewVideo id={video.id} expand />}
         {selecting && <Check on={selected} className="absolute left-2 top-2" />}
       </div>
       <div className="space-y-1 p-3">
@@ -173,7 +248,7 @@ export function VideoRow({ video, search, onMenu, selecting, selected, onSelect,
     >
       <div className="relative aspect-video overflow-hidden rounded bg-neutral-800">
         {video.cover && <img src={video.cover} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />}
-        {preview.on && <PreviewVideo id={video.id} />}
+        {preview.on && <PreviewVideo id={video.id} expand />}
         {selecting && <Check on={selected} className="absolute left-1 top-1 h-5 w-5 text-xs" />}
       </div>
       <div className="min-w-0">

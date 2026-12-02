@@ -2,7 +2,7 @@
 
 import os
 import sys
-from PyInstaller.utils.hooks import collect_submodules, collect_data_files
+from PyInstaller.utils.hooks import collect_submodules, collect_data_files, collect_dynamic_libs
 
 block_cipher = None
 
@@ -126,6 +126,7 @@ hiddenimports = [
     'src.video_loader',
     'src.diagnostics',
     'web.post_text',
+    'web.avple_downloader',
 
     # custom
     'imagehash',
@@ -138,6 +139,14 @@ hiddenimports += collect_submodules('aiohttp')
 # X profile downloader (extractors are loaded dynamically)
 hiddenimports += collect_submodules('gallery_dl')
 hiddenimports += collect_submodules('playwright')
+
+# avple.tv downloader: curl_cffi (Chrome impersonation past Cloudflare) ships libcurl-impersonate as
+# a native library; no PyInstaller hook exists for it
+hiddenimports += collect_submodules('curl_cffi')
+# curl_cffi needs only the compiled `_cffi_backend` module, not the `cffi` package (see excludes)
+hiddenimports += ['_cffi_backend']
+
+binaries = []
 
 # Collect data files
 datas = [
@@ -178,17 +187,29 @@ try:
 except Exception:
     pass
 
+try:
+    datas += collect_data_files('curl_cffi')  # CA bundle etc. for the avple.tv downloader
+    binaries += collect_dynamic_libs('curl_cffi')
+except Exception:
+    pass
+
 # Analysis configuration
 a = Analysis(
     ['main.py'],
     pathex=[project_root],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
+        # The cffi package (installed with curl_cffi) is only reached through optional `import cffi`
+        # in scipy / pywin32-ctypes; analysing it pulls setuptools -> distutils, which is excluded
+        # below, and PyInstaller fails with 'Target module "distutils" already imported as
+        # ExcludedModule'. curl_cffi itself only needs `_cffi_backend` (a separate module, kept).
+        'cffi',
+
         # Exclude large packages we don't need
         'matplotlib',
         'pandas',
