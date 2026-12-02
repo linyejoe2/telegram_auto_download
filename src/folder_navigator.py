@@ -106,6 +106,40 @@ class FolderNavigator:
         except Exception as e:
             logger.warning(f"儲存主演 / 系列紀錄失敗: {e}")
 
+    # ─── the last download's folder + 主演 / 系列 (history.json "last_settings", v3.12.0) ──
+    # offered as 「♻️ 套用上一個」 in the folder selector: one tap skips both steps
+
+    def get_last_settings(self, user_id: int) -> Optional[dict]:
+        """{'folder': relative path ('' = root), 'tags': {...} or None}, or None."""
+        from src.download_tags import normalize
+        last = self._read_history_file().get('last_settings', {}).get(str(user_id))
+        if not isinstance(last, dict) or not isinstance(last.get('folder'), str):
+            return None
+        return {'folder': last['folder'], 'tags': normalize(last.get('tags'))}
+
+    def remember_last_settings(self, user_id: int, folder: str, tags: Optional[dict]):
+        from src.download_tags import normalize
+        rel = os.path.relpath(os.path.abspath(folder), self.base_path)
+        if rel == '.':
+            rel = ''
+        if rel.startswith('..'):
+            return
+        try:
+            self._update_history_file('last_settings', user_id,
+                                      {'folder': rel.replace(os.sep, '/'), 'tags': normalize(tags)})
+        except Exception as e:
+            logger.warning(f"儲存上一個下載設定失敗: {e}")
+
+    def select_path(self, user_id: int, rel: str) -> bool:
+        """Jump to `rel` (relative to the downloads folder; created if it was removed). False if it lies outside."""
+        full = os.path.normpath(os.path.join(self.base_path, rel)) if rel else self.base_path
+        if os.path.commonpath([os.path.abspath(full), self.base_path]) != self.base_path:
+            return False
+        os.makedirs(full, exist_ok=True)
+        rel = os.path.relpath(full, self.base_path)
+        self.get_user_state(user_id).current_path = '' if rel == '.' else rel.replace(os.sep, '/')
+        return True
+
     # ─── state helpers ───────────────────────────────────────────────────────
 
     def get_user_state(self, user_id: int) -> NavigationState:
@@ -286,6 +320,17 @@ class FolderNavigator:
             nav_row.append(InlineKeyboardButton("⬆️ 返回上級", callback_data="fn_up"))
         nav_row.append(InlineKeyboardButton("✅ 確認這裡", callback_data="fn_ok"))
         keyboard.append(nav_row)
+
+        # The last download's folder + 主演 / 系列 in one tap (v3.12.0)
+        last = self.get_last_settings(state.user_id)
+        if last is not None:
+            from src.download_tags import describe
+            label = f"♻️ 套用上一個：/{last['folder']}"
+            tags = describe(last['tags'])
+            label += f" ｜ {tags}" if tags else " ｜ 無主演 / 系列"
+            if len(label) > 48:
+                label = label[:47] + "…"
+            keyboard.append([InlineKeyboardButton(label, callback_data="fn_last")])
 
         # Create folder button
         keyboard.append([InlineKeyboardButton("📝 新建資料夾", callback_data="fn_cr")])

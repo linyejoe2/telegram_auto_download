@@ -1,4 +1,4 @@
-# Telegram Auto Download Bot v3.11.0
+# Telegram Auto Download Bot v3.12.0
 
 A high-performance Telegram bot that automatically downloads and backs up media from forwarded messages, media groups, and replies. Supports both CLI and GUI with interactive folder navigation, download-record tracking, and real-time progress.
 
@@ -21,7 +21,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
   Tracks download history and prevents duplicates. Each file's record is kept beside it in a hidden `.<file>.meta.json` and deleted downloads in `<DOWNLOADS_PATH>/.tad/deleted.json` (v3.3.0, no database), so history and library data travel with the folder.
 
 - **⚡ High Performance**  
-  Concurrent downloads (up to 5), real-time metrics, and progress display.
+  Concurrent downloads (up to 5 files per message), several requests downloading in parallel (v3.12.0), real-time metrics, and progress display.
 
 - **🌐 URL Video Downloader**  
   Send a YouTube, X (Twitter), Pornhub, or avple.tv link — the bot fetches metadata, lets you pick a folder, then downloads with live progress.
@@ -33,7 +33,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
   Send `/chats` to pick a group or channel you joined and download all its photos and videos, skipping what you already have; interrupted downloads resume after a restart.
 
 - **🧾 Request Queue**  
-  Keep sending posts and links while a download runs — items queue up and each asks for its own folder in turn.
+  Keep sending posts and links while a download runs — each asks for its folder in turn and starts downloading as soon as you answer, in parallel with the others (v3.12.0).
 
 - **🔎 Startup Scan**  
   On start, the bot queues anything you sent it recently that was not downloaded yet.
@@ -71,7 +71,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
 
 ### ✅ Recommended: Windows Installer
 
-1. **Download** `TelegramAutoDownload-Setup-v3.11.0.exe` from Releases  
+1. **Download** `TelegramAutoDownload-Setup-v3.12.0.exe` from Releases  
 2. **Install** — No Python required  
 3. **Launch** the app, configure API credentials in GUI  
 4. **Run** the bot (minimizes to system tray)
@@ -93,6 +93,7 @@ PHONE_NUMBER=+1234567890
 BOT_TOKEN=your_bot_token
 DOWNLOADS_PATH=downloads # optional: downloads folder (default <app dir>/downloads); download records are kept beside each file and in <DOWNLOADS_PATH>/.tad/ (v3.3.0)
 STARTUP_SCAN_COUNT=30   # optional: messages checked at startup (0 = off)
+PARALLEL_DOWNLOADS=3    # optional: requests downloading at the same time (1-10, default 3; GUI Configuration > Downloads, no restart, v3.12.0)
 WEB_ENABLED=1           # optional: start the web video library with the bot (v3.0.0)
 SIMILARITY_THRESHOLD=70 # optional: % similarity at which same-length videos are grouped as versions (v3.1.0)
 WEB_PORT=8765           # optional: library port (default 8765)
@@ -160,6 +161,7 @@ Forward any media to the bot. An inline keyboard appears automatically:
 | `⬆️ 返回上級` | Go up one level (hidden at root) |
 | `✅ 確認這裡` | Confirm current location, then the 主演 / 系列 step (below) before the download starts |
 | `📝 新建資料夾` | Prompt to type a new folder name |
+| `♻️ 套用上一個` | (v3.12.0) Use the previous download's folder and 主演 / 系列 in one tap, skipping both steps (shown once a previous download exists) |
 | `🕐 /prev/path` | Jump to a previously used path |
 
 Up to 5 previously confirmed paths are remembered and shown as quick-select buttons.
@@ -224,12 +226,12 @@ Send `/chats` (owner only; also in the Telegram command menu) to list the groups
 
 - **Skips what you have:** items already downloaded, including deleted ones, are skipped at scan time, before downloading, so running `/chats` on the same group again only fetches what is missing.
 - **Download:** files go straight into the chosen folder, 5 at a time, with progress every 5 seconds and a `⏹ 停止下載` button (the half-written file is removed). Only photos and videos (Telegram's filter) are included, not images sent as files.
-- **Resume:** a started download is saved in `<DOWNLOADS_PATH>/.tad/chat_jobs.json`; if the bot stops or the PC restarts, the next start queues it again ("⏯ 繼續上次未完成的下載"), rescans and continues, skipping what is already there. Stopping or finishing removes the job.
+- **Resume:** a started download is saved in `<DOWNLOADS_PATH>/.tad/chat_jobs.json`; if the bot stops or the PC restarts, the next start continues it ("⏯ 繼續上次未完成的下載", straight into the Telegram download slot), rescans and continues, skipping what is already there. Stopping or finishing removes the job.
 - **Description (v3.4.0):** every Telegram download (forward, album, t.me link, startup scan / `/rescan`, `/chats`, re-download) stores the original message text as `description` in the file's hidden `.<file>.meta.json`: the message's own text, else the album caption, else the root post's text for replies. Since v3.10.0 X posts, Pornhub (the video title), YouTube (the video description) and X account downloads (the tweet text) store it too; since v3.11.0 avple.tv (title, 演員, 標籤). Files downloaded before v3.4.0 (link downloads: before v3.10.0) have none.
 
 ## 🧾 Request Queue & Startup Scan
 
-The bot accepts forwarded posts, albums, X/YouTube/avple.tv links and X account links even while a download is running. Items wait in a serial queue (shown with their queue position); each gets its own folder selector, which appears only after the previous download finishes. Tap `❌ 取消` on a selector (or the X-account mode buttons) to skip an item; an unanswered selector times out after 30 minutes. The queue is kept in memory and is dropped when the bot stops.
+The bot accepts forwarded posts, albums, X/YouTube/avple.tv links and X account links even while downloads are running. Items wait in a queue (shown with their queue position) and are asked one at a time for the folder and 主演 / 系列 (or tap `♻️ 套用上一個`); once you answer, the download starts at once and the next item is asked right away (v3.12.0, before, the next selector appeared only after the download finished). Up to `PARALLEL_DOWNLOADS` (default 3, GUI Configuration > Downloads) downloads run together, but only one Telegram download at a time (they share the account's rate limit, so a long `/chats` download holds that slot while link downloads continue). A download waiting for a slot shows 「⏳ 等待下載空位（第 n 位）」 with a `❌ 取消（不下載）` button; running downloads cannot be cancelled (except `/chats` with `⏹`). Tap `❌ 取消` on a selector (or the X-account mode buttons) to skip an item; an unanswered selector times out after 30 minutes. Resumed `/chats` jobs and 下載紀錄 re-downloads go straight to the download slots. The queue is kept in memory and is dropped when the bot stops.
 
 On startup the bot checks the last `STARTUP_SCAN_COUNT` messages you sent it (default 30, `0` = off; also set in GUI Configuration > Bot Configuration > "Startup scan (messages)") against the download records and queues every forwarded channel post/album or X/YouTube/avple.tv link not yet downloaded, one item each. X account links are not scanned; forwards from supergroups/anonymous admins are skipped. Send `/rescan` (owner only, optional message count, e.g. `/rescan 50`) to run the same scan again at any time; items already in the queue are not added twice.
 

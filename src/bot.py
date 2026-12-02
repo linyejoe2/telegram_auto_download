@@ -25,7 +25,7 @@ from .records import DownloadRecords
 from .file_viewer import FileViewer, build_preview, build_batch_preview, build_frame_preview, probe_video, fmt_size
 from .video_loader import (find_ffmpeg, needs_compression, existing_compressed, compress_video,
                            MAX_UPLOAD_BYTES, TARGET_HEIGHT, TARGET_BITRATE_KBPS)
-from config.config import get_startup_scan_count
+from config.config import get_startup_scan_count, get_parallel_downloads
 from web import url_parser
 
 # 設定日誌
@@ -107,6 +107,29 @@ class FlowItem:
     flood_retries: int = 0  # times this item was put back because Telegram rate-limited the bot (v3.9.1)
 
 
+TELEGRAM, LINK = 'telegram', 'link'   # DownloadJob.kind
+_ASK = object()                       # _ask_tags_then: ask for 主演 / 系列 (else: the given tags)
+
+
+@dataclass
+class DownloadJob:
+    """A download whose folder (and 主演 / 系列) is decided, waiting for or using a download slot (v3.12.0).
+
+    Up to PARALLEL_DOWNLOADS jobs run at once; only one TELEGRAM job at a time (Telegram downloads share
+    the account's rate limit, one already fetches 5 files at once), LINK jobs fill the other slots.
+    """
+    label: str
+    user_id: int
+    message: object                   # status message (None: sent by `run` itself)
+    kind: str
+    run: Callable[[], Awaitable[None]]
+    tags: dict = None                 # 主演 / 系列 set for the files it records
+    head: str = ''                    # shown above the 等待下載空位 line
+    item: FlowItem = None             # the request it came from (scan / rescan duplicate check)
+    jid: int = 0
+    task: object = None
+
+
 class TelegramMediaBot:
     """精簡重構版：合併重複邏輯並抽出共用方法"""
 
@@ -116,11 +139,14 @@ class TelegramMediaBot:
         self.media_groups = {}
         self.group_timers = {}
 
-        # request queue: one item at a time is asked for its folder and downloaded;
-        # the next item's folder selector pops up only after the previous download finished
+        # request queue: one item at a time is asked for its folder (+ 主演 / 系列); once answered its
+        # download goes to the download slots below and the next item is asked at once (v3.12.0)
         self._items = deque()
         self._item_event = asyncio.Event()
         self._current_item = None
+        self._jobs_waiting = deque()     # DownloadJobs waiting for a free slot
+        self._jobs_running = []          # DownloadJobs downloading now
+        self._job_seq = 0
         self._tag_prompts = {}           # user id -> {'answer': future, 'recent': [...]}: 主演 / 系列 step
         self.queue_task = None
         self.scan_task = None
@@ -426,6 +452,10 @@ class TelegramMediaBot:
             await self._handle_chats_callback(user_id, query)
             return
 
+        if data.startswith("dl_x:"):        # cancel a download still waiting for a slot (v3.12.0)
+            await self._cancel_waiting_job(user_id, data[5:], query.message)
+            return
+
         if data in ("xp_media", "xp_both", "xp_shot"):
             from web.x_profile_downloader import XProfileDownloader
             await XProfileDownloader().on_mode_chosen(
@@ -455,6 +485,15 @@ class TelegramMediaBot:
 
             elif data == "fn_ok":
                 await self._confirm_selection(user_id, query.message)
+
+            elif data == "fn_last":         # ♻️ 套用上一個: last folder + 主演 / 系列 (v3.12.0)
+                last = self.folder_navigator.get_last_settings(user_id)
+                if last and self.folder_navigator.select_path(user_id, last['folder']):
+                    await self._confirm_selection(user_id, query.message, preset_tags=last['tags'])
+                else:
+                    text, markup = self.folder_navigator._generate_folder_ui(
+                        self.folder_navigator.get_user_state(user_id))
+                    await query.message.edit_text(text, reply_markup=markup)
 
             elif data.startswith("fn_cd:"):
                 index = int(data[6:])
@@ -971,8 +1010,9 @@ class TelegramMediaBot:
             pass
 
     # ---------------------- request queue ----------------------
-    # Items wait here until it is their turn to ask the user for a folder. The next
-    # folder selector pops up only after the previous item's download has finished.
+    # Items wait here until it is their turn to ask the user for a folder (+ 主演 / 系列), one prompt at
+    # a time. Once answered, the download goes to the download slots (DownloadJob, below) and the next
+    # item is asked right away (v3.12.0; before, the next prompt waited for the previous download).
     SELECT_TIMEOUT = 30 * 60  # give up on an unanswered folder prompt so it can't block the queue forever
     FLOOD_RETRIES = 3         # times an item is shown again after Telegram rate-limited the bot
 
@@ -983,7 +1023,7 @@ class TelegramMediaBot:
         ahead = position - 1 + (1 if self._current_item else 0)
         return (
             f"⏳ 排隊中（第 {position} 位，前方還有 {ahead} 個項目）\n"
-            f"{item.label}\n前一個項目完成後，這裡會出現資料夾選擇"
+            f"{item.label}\n前面的項目選好資料夾後，這裡會出現資料夾選擇"
         )
 
     async def enqueue_flow(self, item: FlowItem):
@@ -1005,7 +1045,8 @@ class TelegramMediaBot:
         pop_pending_scan(user_id)
 
     async def _queue_worker(self):
-        """Serve one item at a time: show its folder selector, wait for the answer, download."""
+        """Serve one item at a time: show its folder selector, wait for the answer (folder, then 主演 /
+        系列), hand the download to the download slots (_schedule) and go on with the next item."""
         while True:
             while not self._items:
                 self._item_event.clear()
@@ -1053,8 +1094,9 @@ class TelegramMediaBot:
             if pause:
                 await asyncio.sleep(pause)
 
-    async def _confirm_selection(self, user_id: int, message):
-        """Folder confirmed for the current item: hand the worker what it needs to download."""
+    async def _confirm_selection(self, user_id: int, message, preset_tags=_ASK):
+        """Folder confirmed for the current item: hand the worker what it needs to download.
+        preset_tags (♻️ 套用上一個): use these 主演 / 系列 instead of asking."""
         item = self._current_item
         if item is None or item.user_id != user_id or item.future is None or item.future.done():
             await message.edit_text("此操作已過期，請重新發送媒體文件")
@@ -1074,10 +1116,15 @@ class TelegramMediaBot:
             scan = pop_pending_scan(user_id)
         nav.clear_user_state(user_id)
 
-        if pending_job:
+        kind = LINK
+        if pending_job:                 # /chats
+            kind = TELEGRAM
+
             async def runner():
                 await pending_job(selected_folder, message)
         elif pending:
+            kind = TELEGRAM
+
             async def runner():
                 await self._start_download_with_selected_folder(selected_folder, message, pending)
         elif pending_url and url_type:
@@ -1089,40 +1136,125 @@ class TelegramMediaBot:
             item.future.set_result(None)
             return
 
-        item.future.set_result(self._ask_tags_then(user_id, message, display_path, runner))
+        item.future.set_result(self._ask_tags_then(item, message, display_path, selected_folder,
+                                                   kind, runner, preset_tags))
 
     # ---------------------- 主演 / 系列 before downloading (v3.9.0) ----------------------
     TAG_TIMEOUT = 10 * 60   # no answer: download without 主演 / 系列
 
-    def _ask_tags_then(self, user_id: int, message, display_path: str, runner):
-        """Runner for the queue worker: ask for 主演 / 系列 (one message, two lines) or 跳過, then run
-        the download with them set, so every file it records gets them (src/download_tags.py)."""
-        async def ask_and_run():
-            answer = asyncio.get_running_loop().create_future()
-            recent = self.folder_navigator.get_tag_history(user_id)[:3]
-            self._tag_prompts[user_id] = {'answer': answer, 'recent': recent}
-            try:
-                await message.edit_text(self._tag_prompt_text(display_path),
-                                        reply_markup=self._tag_prompt_markup(recent))
-                tags = await asyncio.wait_for(answer, self.TAG_TIMEOUT)
-            except asyncio.TimeoutError:
-                tags = None
-            finally:
-                if self._tag_prompts.get(user_id, {}).get('answer') is answer:
-                    del self._tag_prompts[user_id]
-            if tags is False:       # ❌ 取消
-                return
-            if tags:
-                self.folder_navigator.remember_tags(user_id, tags)
+    def _ask_tags_then(self, item: FlowItem, message, display_path: str, folder: str, kind: str, runner,
+                       preset_tags=_ASK):
+        """Runner for the queue worker: ask for 主演 / 系列 (one message, two lines) or 跳過 (unless
+        `preset_tags` is given), then hand the download to the download slots with them set, so every
+        file it records gets them (src/download_tags.py). Returns as soon as it is scheduled."""
+        user_id = item.user_id
+
+        async def ask_and_schedule():
+            if preset_tags is _ASK:
+                answer = asyncio.get_running_loop().create_future()
+                recent = self.folder_navigator.get_tag_history(user_id)[:3]
+                self._tag_prompts[user_id] = {'answer': answer, 'recent': recent}
+                try:
+                    await message.edit_text(self._tag_prompt_text(display_path),
+                                            reply_markup=self._tag_prompt_markup(recent))
+                    tags = await asyncio.wait_for(answer, self.TAG_TIMEOUT)
+                except asyncio.TimeoutError:
+                    tags = None
+                finally:
+                    if self._tag_prompts.get(user_id, {}).get('answer') is answer:
+                        del self._tag_prompts[user_id]
+                if tags is False:       # ❌ 取消
+                    return
+                if tags:
+                    self.folder_navigator.remember_tags(user_id, tags)
+            else:
+                tags = preset_tags
+            self.folder_navigator.remember_last_settings(user_id, folder, tags)
             line = download_tags.describe(tags)
-            await self._safe_edit(message, f"📁 已確認存放位置: {display_path}\n"
-                                           + (f"🎭 {line}\n" if line else "") + "🚀 開始下載...")
-            token = download_tags.use(tags)
-            try:
-                await runner()
-            finally:
-                download_tags.reset(token)
-        return ask_and_run
+            head = f"📁 已確認存放位置: {display_path}\n" + (f"🎭 {line}\n" if line else "")
+            await self._schedule(DownloadJob(item.label, user_id, message, kind, runner,
+                                             tags=tags, head=head, item=item))
+        return ask_and_schedule
+
+    # ---------------------- download slots (v3.12.0) ----------------------
+    def _job_fits(self, job: DownloadJob, running: list, limit: int) -> bool:
+        if len(running) >= limit:
+            return False
+        return job.kind != TELEGRAM or not any(j.kind == TELEGRAM for j in running)
+
+    async def _schedule(self, job: DownloadJob):
+        """Start `job` now if a slot is free, else keep it waiting (its message says so, with ❌ 取消)."""
+        self._job_seq += 1
+        job.jid = self._job_seq
+        self._jobs_waiting.append(job)
+        started = self._dispatch()
+        if job in started:
+            return
+        logger.info(f"等待下載空位（{len(self._jobs_waiting)} 個等待中）: {job.label}")
+        await self._show_waiting(job)
+
+    def _dispatch(self) -> list:
+        """Start every waiting job that fits, oldest first (a link job may pass a Telegram job that is
+        waiting for the Telegram slot). Returns the jobs started."""
+        limit = get_parallel_downloads()
+        started = []
+        for job in list(self._jobs_waiting):
+            if not self._job_fits(job, self._jobs_running, limit):
+                continue
+            self._jobs_waiting.remove(job)
+            self._jobs_running.append(job)
+            job.task = asyncio.create_task(self._run_job(job))
+            started.append(job)
+        return started
+
+    def _waiting_text(self, job: DownloadJob) -> str:
+        position = list(self._jobs_waiting).index(job) + 1
+        limit = get_parallel_downloads()
+        telegram_busy = job.kind == TELEGRAM and any(j.kind == TELEGRAM for j in self._jobs_running)
+        why = ("Telegram 下載一次一個，等前一個 Telegram 下載完成" if telegram_busy and len(self._jobs_running) < limit
+               else f"目前同時下載 {len(self._jobs_running)}/{limit} 個")
+        return f"{job.head}⏳ 等待下載空位（第 {position} 位）\n{why}"
+
+    async def _show_waiting(self, job: DownloadJob):
+        if job.message is None or flood_gate.blocked_for(job.user_id):
+            return
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("❌ 取消（不下載）", callback_data=f"dl_x:{job.jid}")]])
+        await self._safe_edit_markup(job.message, self._waiting_text(job), markup)
+
+    async def _run_job(self, job: DownloadJob):
+        # tags set explicitly: a task started from another job's finally would inherit that job's tags
+        # (no reset needed: the task runs in its own copy of the context)
+        download_tags.use(job.tags)
+        try:
+            logger.info(f"開始下載（同時 {len(self._jobs_running)} 個）: {job.label}")
+            await self._safe_edit(job.message, f"{job.head}🚀 開始下載...")
+            await job.run()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"下載失敗 ({job.label}): {e}")
+            await self._safe_edit(job.message, f"❌ 任務失敗: {e}")
+        finally:
+            if job in self._jobs_running:
+                self._jobs_running.remove(job)
+            if self._jobs_waiting:
+                self._dispatch()
+                for waiting in list(self._jobs_waiting)[:10]:
+                    await self._show_waiting(waiting)
+
+    async def _cancel_waiting_job(self, user_id: int, jid: str, message):
+        job = next((j for j in self._jobs_waiting if str(j.jid) == jid and j.user_id == user_id), None)
+        if job is None:
+            await self._safe_edit(message, "ℹ️ 這個下載已經開始或已結束，無法取消")
+            return
+        self._jobs_waiting.remove(job)
+        logger.info(f"已取消等待中的下載: {job.label}")
+        await self._safe_edit(message, f"{job.head}❎ 已取消，不會下載這個項目")
+        for waiting in list(self._jobs_waiting)[:10]:
+            await self._show_waiting(waiting)
+
+    def _job_items(self) -> list:
+        return [j.item for j in (*self._jobs_waiting, *self._jobs_running) if j.item is not None]
 
     @staticmethod
     def _tag_prompt_text(display_path: str) -> str:
@@ -1270,7 +1402,7 @@ class TelegramMediaBot:
         return ('url', unit[1])
 
     def _scan_item_active(self, item) -> bool:
-        return item is self._current_item or item in self._items
+        return item is self._current_item or item in self._items or item in self._job_items()
 
     async def _startup_scan(self):
         """Look at the user's last N messages to the bot; queue every item that isn't downloaded yet."""
@@ -1304,7 +1436,8 @@ class TelegramMediaBot:
             waiting = {k: i for k, i in self._scan_items.items() if self._scan_item_active(i)}
             self._scan_items = waiting
             # links sent live and still in the queue are not queued a second time either
-            queued_links = {i.label for i in [self._current_item, *self._items] if i is not None}
+            queued_links = {i.label for i in [self._current_item, *self._items, *self._job_items()]
+                            if i is not None}
             fresh = [u for u in units if self._scan_key(u) not in waiting
                      and not (u[0] == 'url' and u[1] in queued_links)]
 
@@ -1322,7 +1455,8 @@ class TelegramMediaBot:
                 await self.app.bot.send_message(
                     chat_id=me.id,
                     text=(f"🔎 {title}（最近 {len(sent)} 則訊息）發現 {len(fresh)} 個項目尚未下載。\n"
-                          f"會逐一詢問存放位置，每個項目下載完成後才出現下一個；不想下載的可按「❌ 取消」略過。"),
+                          f"會逐一詢問存放位置；選好後就開始下載（或等待下載空位），並接著詢問下一個。"
+                          f"不想下載的可按「❌ 取消」略過，「♻️ 套用上一個」沿用上一個項目的資料夾與主演 / 系列。"),
                 )
             except RetryAfter as e:
                 # rate-limited: queue the items anyway, the queue shows them once the wait is over
@@ -1642,19 +1776,16 @@ class TelegramMediaBot:
             except (KeyError, TypeError, ValueError) as e:
                 logger.warning(f"略過無法讀取的頻道下載工作: {e}")
                 continue
-            item = FlowItem(f"繼續下載「{job['title']}」", job['user_id'], None, None)
-            item.present = partial(self._present_resumed_chat_job, item, job, folder)
-            await self.enqueue_flow(item)
-            logger.info(f"/chats：上次未完成的「{job['title']}」已加入佇列")
+            # no prompt: straight to the download slots (a Telegram job: one at a time)
+            dl = DownloadJob(f"繼續下載「{job['title']}」", job['user_id'], None, TELEGRAM, None, tags=job.get('tags'))
+            dl.run = partial(self._run_resumed_chat_job, dl, job, folder)
+            await self._schedule(dl)
+            logger.info(f"/chats：上次未完成的「{job['title']}」已排入下載")
 
-    async def _present_resumed_chat_job(self, item: FlowItem, job: dict, folder: str):
-        item.message = await self.app.bot.send_message(
-            chat_id=item.user_id, text=f"⏯ 繼續上次未完成的下載：「{job['title']}」→ {folder}")
-        token = download_tags.use(job.get('tags'))
-        try:
-            await self._run_chat_download(job, folder, item.message)
-        finally:
-            download_tags.reset(token)
+    async def _run_resumed_chat_job(self, dl: DownloadJob, job: dict, folder: str):
+        dl.message = await self.app.bot.send_message(
+            chat_id=dl.user_id, text=f"⏯ 繼續上次未完成的下載：「{job['title']}」→ {folder}")
+        await self._run_chat_download(job, folder, dl.message)
 
     # ---------------------- utilities ----------------------
     def notify_owner_threadsafe(self, loop, text: str):
@@ -1687,8 +1818,13 @@ class TelegramMediaBot:
         except Exception as e:
             logger.error(f"重新下載：無法傳送訊息: {e}")
             return
-        await self.submit_flow(self.owner_id, f"🔁 重新下載「{name}」", status,
-                               partial(self._redownload_now, record, status, replace))
+        # no prompt (it goes back to the file's folder): straight to the download slots
+        uid, file_id = str(record.get('file_unique_id') or ''), str(record.get('file_id') or '')
+        is_link = uid.startswith('xprofile_') or file_id.lower().startswith(('http://', 'https://'))
+        await self._schedule(DownloadJob(f"🔁 重新下載「{name}」", self.owner_id, status,
+                                         LINK if is_link else TELEGRAM,
+                                         partial(self._redownload_now, record, status, replace),
+                                         head=f"🔁 {what}：重新下載「{name}」\n"))
 
     @staticmethod
     def _discard_broken(path: str):
@@ -1724,7 +1860,7 @@ class TelegramMediaBot:
         return None
 
     async def _redownload_now(self, record: dict, status, replace: str = None):
-        """Runs as a queue item (after earlier downloads finish) into the file's folder."""
+        """Runs as a DownloadJob (when a download slot is free) into the file's folder."""
         folder = os.path.dirname(record.get('file_path') or '') or self.downloads_path
         name = record.get('file_name') or ''
         uid, file_id = str(record.get('file_unique_id') or ''), str(record.get('file_id') or '')
@@ -1805,7 +1941,9 @@ class TelegramMediaBot:
         except Exception as e:
             logger.error(f'Bot 運行出錯: {e}')
         finally:
+            self._jobs_waiting.clear()            # nothing new may start while stopping
             background = [t for t in (self.scan_task, self.rescan_task, self.queue_task) if t]
+            background += [j.task for j in self._jobs_running if j.task]   # /chats jobs resume at the next start
             for task in background:
                 task.cancel()
             await asyncio.gather(*background, return_exceptions=True)

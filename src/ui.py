@@ -25,7 +25,7 @@ from config.config import validate_config, get_web_settings, get_ai_settings
 
 class TelegramBotGUI:
     def __init__(self):
-        self.version = "v3.11.0"
+        self.version = "v3.12.0"
         self.root = tk.Tk()
         self.root.title("Telegram Auto Download Bot " + self.version)
         self.root.geometry("800x680")
@@ -214,6 +214,17 @@ class TelegramBotGUI:
         ttk.Button(perf_frame, text="Save", command=self.save_max_threads).pack(side=tk.LEFT, padx=5)
         ttk.Label(perf_frame, foreground="gray",
                   text=f"of {os.cpu_count()} · ffmpeg, OpenCV, face analysis, worker pools").pack(side=tk.LEFT, padx=5)
+
+        # Downloads running at the same time (config.get_parallel_downloads, v3.12.0)
+        dl_frame = ttk.LabelFrame(parent, text="Downloads", padding="10")
+        dl_frame.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(dl_frame, text="Parallel downloads:").pack(side=tk.LEFT)
+        self.parallel_downloads_var = tk.StringVar(value=str(bot_config.get_parallel_downloads()))
+        ttk.Spinbox(dl_frame, from_=1, to=bot_config.MAX_PARALLEL_DOWNLOADS,
+                    textvariable=self.parallel_downloads_var, width=5).pack(side=tk.LEFT, padx=5)
+        ttk.Button(dl_frame, text="Save", command=self.save_parallel_downloads).pack(side=tk.LEFT, padx=5)
+        ttk.Label(dl_frame, foreground="gray",
+                  text="link downloads run together; Telegram downloads one at a time").pack(side=tk.LEFT, padx=5)
 
     # ---------------------- web video library ----------------------
     def setup_web_tab(self, parent):
@@ -907,6 +918,20 @@ class TelegramBotGUI:
         messagebox.showinfo("Success", f"Max CPU threads set to {value}.\n\n"
                             "ffmpeg (screenshots, transcoding, compression) and OpenCV use it from now on; "
                             "the worker pools and numpy after restarting the app.")
+
+    def save_parallel_downloads(self):
+        """PARALLEL_DOWNLOADS: the bot reads it whenever a download starts, so no restart is needed."""
+        value = self.parallel_downloads_var.get().strip()
+        top = bot_config.MAX_PARALLEL_DOWNLOADS
+        if not value.isdigit() or not 1 <= int(value) <= top:
+            messagebox.showerror("Error", f"Parallel downloads must be a whole number from 1 to {top}")
+            return
+        set_key('.env', 'PARALLEL_DOWNLOADS', value)
+        os.environ['PARALLEL_DOWNLOADS'] = value
+        logging.info(f"Parallel downloads set to {value}")
+        messagebox.showinfo("Success", f"Parallel downloads set to {value}.\n\n"
+                            "Used from the next download on (no restart needed). "
+                            "Telegram downloads still run one at a time.")
 
     def browse_downloads_path(self):
         """Browse for downloads directory"""

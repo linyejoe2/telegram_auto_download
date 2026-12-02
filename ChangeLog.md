@@ -1,5 +1,14 @@
 # ChangeLog
 
+## [3.12.0] - 2026-12-02 - Parallel Downloads
+### Added
+- Downloads run in parallel: the folder selector + 主演 / 系列 prompt is still asked one item at a time, but once answered the download goes to a download slot and the next item is asked right away (before, the next selector appeared only after the previous download finished); up to `PARALLEL_DOWNLOADS` (default 3, 1..10, read at every start, GUI Configuration > Downloads > "Parallel downloads") run together, but only one Telegram download at a time (shared account rate limit; a long `/chats` download holds that slot, link downloads (YouTube / X / Pornhub / avple / X account) pass it) (`bot.py` `DownloadJob`, `_schedule()` / `_dispatch()` / `_job_fits()` / `_run_job()`, `config.get_parallel_downloads()`, `ui.py` `save_parallel_downloads()`)
+- A job waiting for a slot shows 「⏳ 等待下載空位（第 n 位）」 with the reason and a `❌ 取消（不下載）` button (`dl_x:<jid>`); `/rescan` and the startup scan skip items already waiting or downloading
+- New `♻️ 套用上一個` button in the folder selector (`fn_last`): one tap uses the previous download's folder and 主演 / 系列 (or 「無主演 / 系列」) and skips both steps; kept as `last_settings` in `<downloads>/.tad/history.json` (`FolderNavigator.get_last_settings()` / `remember_last_settings()` / `select_path()`)
+### Changed
+- Resumed `/chats` jobs and web-library 下載紀錄 / broken-file re-downloads go straight to the download slots instead of the prompt queue, so they no longer block it (`_run_resumed_chat_job()`, `_submit_redownload()`); queue and startup-scan texts updated; stopping the bot clears waiting jobs and cancels running ones (`/chats` jobs still resume at the next start)
+- Running downloads still cannot be cancelled (except `/chats` with ⏹); lowering the number does not stop running downloads
+
 ## [3.11.0] - 2026-12-02 - avple.tv Downloads
 ### Added
 - Send an `https://avple.tv/video/<id>` link: new `web/avple_downloader.py` `AvpleDownloader` reads the page (curl_cffi impersonating Chrome, past the Cloudflare check; `__NEXT_DATA__`), builds the HLS stream URL like the site's player (mirror hosts read from the player script, built-in fallback, up to 8 tried) and downloads it with yt-dlp; the folder prompt shows title, actors, length and tags, the 描述 = title + 演員 + 標籤; startup scan / `/rescan` and 下載紀錄 re-download accept avple links (`url_parser.py` type `avple`, `bot.py`)

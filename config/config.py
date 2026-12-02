@@ -42,6 +42,21 @@ def get_startup_scan_count(default: int = 30) -> int:
     except (TypeError, ValueError):
         return default
 
+DEFAULT_PARALLEL_DOWNLOADS = 3
+MAX_PARALLEL_DOWNLOADS = 10
+
+
+def get_parallel_downloads() -> int:
+    """PARALLEL_DOWNLOADS: how many downloads run at the same time (1..10, default 3). Telegram downloads
+    take one of these slots but only one runs at a time (they share the account's rate limit); the rest
+    are link downloads (YouTube / X / Pornhub / avple). Read at every start of a download (v3.12.0)."""
+    try:
+        value = int(os.getenv('PARALLEL_DOWNLOADS', DEFAULT_PARALLEL_DOWNLOADS))
+    except (TypeError, ValueError):
+        value = DEFAULT_PARALLEL_DOWNLOADS
+    return max(1, min(MAX_PARALLEL_DOWNLOADS, value))
+
+
 def get_web_settings() -> dict:
     """Web video library settings (WEB_* in .env); the password is stored only as a hash."""
     try:
