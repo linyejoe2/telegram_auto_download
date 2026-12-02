@@ -25,7 +25,7 @@ from config.config import validate_config, get_web_settings, get_ai_settings
 
 class TelegramBotGUI:
     def __init__(self):
-        self.version = "v3.13.2"
+        self.version = "v3.13.3"
         self.root = tk.Tk()
         self.root.title("Telegram Auto Download Bot " + self.version)
         self.root.geometry("800x680")
@@ -818,12 +818,8 @@ class TelegramBotGUI:
 
     def setup_logging(self):
         """Setup logging to capture bot logs"""
-        # Create logs directory
-        log_dir = os.path.join(os.path.dirname(__file__), 'logs')
-        os.makedirs(log_dir, exist_ok=True)
-        
-        # Configure file logging
-        log_file = os.path.join(log_dir, 'bot.log')
+        os.makedirs(bot_config.LOGS_DIR, exist_ok=True)
+        log_file = os.path.join(bot_config.LOGS_DIR, 'bot.log')
         
         # Setup logging handler that also sends to queue
         class QueueHandler(logging.Handler):

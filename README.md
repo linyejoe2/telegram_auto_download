@@ -1,4 +1,4 @@
-# Telegram Auto Download Bot v3.13.2
+# Telegram Auto Download Bot v3.13.3
 
 A high-performance Telegram bot that automatically downloads and backs up media from forwarded messages, media groups, and replies. Supports both CLI and GUI with interactive folder navigation, download-record tracking, and real-time progress.
 
@@ -74,7 +74,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
 
 ### ✅ Recommended: Windows Installer
 
-1. **Download** `TelegramAutoDownload-Setup-v3.13.2.exe` from Releases  
+1. **Download** `TelegramAutoDownload-Setup-v3.13.3.exe` from Releases  
 2. **Install** — No Python required  
 3. **Launch** the app, configure API credentials in GUI  
 4. **Run** the bot (minimizes to system tray)
@@ -144,9 +144,11 @@ Run: `package_windows.bat` (reuses `build_env\` and the PyInstaller cache for fa
 > This script performs the following:
 >
 > - Builds the web library frontend (`npm ci && npm run build` in `frontend/`, fails if Node.js is missing)
-> - Runs PyInstaller using telegram_bot.spec
+> - Runs PyInstaller using `packaging/telegram_bot.spec`
 > - Generates a standalone EXE in /dist
-> - Calls Inno Setup to generate the final installer .exe
+> - Calls Inno Setup (`packaging/installer.iss`) to generate the final installer .exe in /installer_output
+>
+> All build inputs (spec, installer script, manifest, version / icon generators) live in `packaging/`; run the script from the project root.
 
 ## 🔐 API Credentials
 

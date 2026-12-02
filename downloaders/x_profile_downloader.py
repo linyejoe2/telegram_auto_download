@@ -1,5 +1,5 @@
 """
-web/x_profile_downloader.py — Download all media (and optional screenshots) of an X account.
+downloaders/x_profile_downloader.py — Download all media (and optional screenshots) of an X account.
 
 Flow:
   1. start_flow()      — scan the account with gallery-dl, show counts + mode buttons
@@ -84,7 +84,7 @@ class XProfileDownloader:
         # Run gallery-dl in-process: in the frozen exe sys.executable is the app itself,
         # so spawning "python -m gallery_dl" is not possible.
         from gallery_dl import config, job
-        from web import post_text
+        from downloaders import post_text
 
         config.clear()
         config.set(('extractor', 'twitter'), 'text-tweets', True)

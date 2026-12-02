@@ -23,8 +23,9 @@ def create_tray_image():
 def create_icon_file():
     """Create .ico file for Windows executable"""
     try:
-        # Create assets directory
-        os.makedirs('assets', exist_ok=True)
+        # assets\icon.ico goes to the project root (used by the spec, the installer and the GUI tray)
+        assets = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'assets')
+        os.makedirs(assets, exist_ok=True)
         
         # Create base image
         base_image = create_tray_image()
@@ -38,7 +39,7 @@ def create_icon_file():
             images.append(resized)
         
         # Save as ICO file
-        ico_path = os.path.join('assets', 'icon.ico')
+        ico_path = os.path.join(assets, 'icon.ico')
         # save from the largest image: Pillow (13+) only writes sizes up to the saved image's own size, so
         # saving the 16x16 one gave a single 16x16 entry and Inno Setup's icon update failed (EndUpdateResource 110)
         images[-1].save(ico_path, format='ICO', sizes=icon_sizes, append_images=images[:-1])

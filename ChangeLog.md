@@ -1,5 +1,13 @@
 # ChangeLog
 
+## [3.13.3] - 2026-12-02 - Project Cleanup
+### Changed
+- Folders reorganised: the `web/` package is now `downloaders/` (it was easily mixed up with `library/`, the web library; `src/phasher.py` moved there too); build inputs (`telegram_bot.spec`, `installer.iss` with `SourceDir=..`, `app.manifest`, `create_icon.py`, `create_version_info.py`, `fix_windows_security.bat`) are in `packaging/` (`package_windows.bat` stays at the root and is used the same way); `create_web_icons.py` is in `frontend/scripts/`; `.github/workflows/release.yml` updated (Python 3.12, Node 20, no requirements-build step)
+### Removed
+- Dead files `src/telegram_bot.py.bak`, `BUILD_GUIDE.md` (outdated), `setup_build_env.bat`, `requirements-build.txt`, and the unused `asyncio-mqtt` from `requirements.txt`
+### Fixed
+- `bot.log` was written to `src/logs` (inside the installed app's `_internal\src\logs`), now to `<app dir>/logs` (`config.LOGS_DIR`) like the diagnostics reports; `frontend/public/favicon.ico` was never committed because `.gitignore`'s `*.ico` matched it, now un-ignored
+
 ## [3.13.2] - 2026-12-02 - X Account Scan Fix
 ### Fixed
 - X account scan failed with 「❌ 掃描失敗: AuthRequired: authenticated cookies needed to access this timeline」 even when logged in to X in Firefox: gallery-dl 1.32+ checks the type of its `cookies` option and ignored the tuple `('firefox',)` (no cookies loaded); `x_profile_downloader.py` `_scan_blocking()` now passes a list `[COOKIE_BROWSER]`

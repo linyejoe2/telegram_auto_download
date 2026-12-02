@@ -1,5 +1,5 @@
 """
-web/avple_downloader.py — Download videos from avple.tv (v3.11.0).
+downloaders/avple_downloader.py — Download videos from avple.tv (v3.11.0).
 
 Supported URL form:
   https://avple.tv/video/<id>
@@ -30,7 +30,7 @@ import uuid
 
 logger = logging.getLogger(__name__)
 
-# Ensure the project root is importable (for src.phasher, src.records)
+# Ensure the project root is importable (for src.records)
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
@@ -223,7 +223,7 @@ class AvpleDownloader:
         """
         import yt_dlp
         from yt_dlp.utils import sanitize_filename
-        from src.phasher import get_video_phash_from_path
+        from downloaders.phasher import get_video_phash_from_path
         from src.records import DownloadRecords
 
         os.makedirs(dest_dir, exist_ok=True)

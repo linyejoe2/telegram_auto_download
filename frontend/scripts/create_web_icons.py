@@ -1,12 +1,12 @@
 """Web library icons (frontend/public): raster copies of frontend/public/icon.svg (same 64-unit geometry),
 drawn with Pillow at 8x and downscaled. Not run by the build; the outputs are committed. Run after editing
-icon.svg (keep TOP / BOTTOM in sync with its gradient): python create_web_icons.py"""
+icon.svg (keep TOP / BOTTOM in sync with its gradient): python frontend/scripts/create_web_icons.py"""
 import json
 import os
 import sys
 from PIL import Image, ImageDraw
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frontend', 'public')
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'public')
 S = 8                       # supersampling factor over the 64-unit design
 TOP, BOTTOM = (0xF9, 0xA8, 0xD4), (0xDB, 0x27, 0x77)    # pink, same as icon.svg
 

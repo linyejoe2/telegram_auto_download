@@ -6,7 +6,7 @@ Create version information file for Windows executable
 import os
 
 # ===== Version constant =====
-APP_VERSION = "3.13.2"
+APP_VERSION = "3.13.3"
 APP_VERSION_TUPLE = tuple(map(int, APP_VERSION.split("."))) + (0,)
 # ============================
 
@@ -50,7 +50,9 @@ VSVersionInfo(
 def create_version_info():
     """Create version_info.txt file for PyInstaller"""
     try:
-        with open('version_info.txt', 'w', encoding='utf-8') as f:
+        # version_info.txt goes to the project root (read by packaging/telegram_bot.spec)
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'version_info.txt')
+        with open(path, 'w', encoding='utf-8') as f:
             f.write(version_info.strip())
         print(f"Version info file created successfully (version {APP_VERSION})")
         return True

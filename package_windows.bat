@@ -19,7 +19,7 @@ set "FRESH=0"
 if /i "%~1"=="fresh" set "FRESH=1"
 
 REM ===== Version constant =====
-set "APP_VERSION=3.13.2"
+set "APP_VERSION=3.13.3"
 REM ============================
 
 set "EXE_PATH=dist\TelegramAutoDownload\TelegramAutoDownload.exe"
@@ -53,10 +53,8 @@ for %%D in (%CLEAN_DIRS%) do (
         echo Note: %%D\ is open in another window, kept the empty folder.
     )
 )
-REM Keep our custom telegram_bot.spec file - only delete auto-generated ones
-for %%f in (*.spec) do (
-    if not "%%f"=="telegram_bot.spec" del "%%f"
-)
+REM Remove auto-generated spec files (ours is packaging\telegram_bot.spec)
+if exist "*.spec" del "*.spec"
 if exist "version_info.txt" del "version_info.txt"
 
 REM [3/8] Virtual environment
@@ -127,12 +125,12 @@ if not exist "library\static\index.html" (
     call :fail "Web frontend build output library\static\index.html not found."
     goto :end
 )
-python create_version_info.py
+python packaging\create_version_info.py
 if errorlevel 1 (
     call :fail "Failed to create version info."
     goto :end
 )
-python create_icon.py
+python packaging\create_icon.py
 if errorlevel 1 (
     call :fail "Failed to create application icon."
     goto :end
@@ -148,14 +146,14 @@ if errorlevel 1 (
 
 REM [7/8] Executable
 echo [7/8] Building Windows executable...
-if not exist "telegram_bot.spec" (
-    call :fail "telegram_bot.spec not found."
+if not exist "packaging\telegram_bot.spec" (
+    call :fail "packaging\telegram_bot.spec not found."
     goto :end
 )
 if "%FRESH%"=="1" (
-    pyinstaller telegram_bot.spec --clean --noconfirm
+    pyinstaller packaging\telegram_bot.spec --clean --noconfirm
 ) else (
-    pyinstaller telegram_bot.spec --noconfirm
+    pyinstaller packaging\telegram_bot.spec --noconfirm
 )
 if errorlevel 1 (
     call :fail "PyInstaller failed."
@@ -184,7 +182,7 @@ if not defined INNO_SETUP_PATH (
     goto :end
 )
 
-"%INNO_SETUP_PATH%" installer.iss
+"%INNO_SETUP_PATH%" packaging\installer.iss
 if errorlevel 1 (
     call :fail "Inno Setup failed."
     goto :end

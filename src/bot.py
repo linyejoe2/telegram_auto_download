@@ -25,8 +25,8 @@ from .records import DownloadRecords
 from .file_viewer import FileViewer, build_preview, build_batch_preview, build_frame_preview, probe_video, fmt_size
 from .video_loader import (find_ffmpeg, needs_compression, existing_compressed, compress_video,
                            MAX_UPLOAD_BYTES, TARGET_HEIGHT, TARGET_BITRATE_KBPS)
-from config.config import get_startup_scan_count, get_parallel_downloads
-from web import url_parser
+from config.config import get_startup_scan_count, get_parallel_downloads, LOGS_DIR
+from downloaders import url_parser
 
 # 設定日誌
 log_queue = queue.Queue()
@@ -37,12 +37,10 @@ class QueueHandler(logging.Handler):
     
     def emit(self, record):
         self.log_queue.put(self.format(record))
-# Create logs directory
-log_dir = os.path.join(os.path.dirname(__file__), 'logs')
-os.makedirs(log_dir, exist_ok=True)
-
-# Configure file logging
-log_file = os.path.join(log_dir, 'bot.log')
+# bot.log goes to <app dir>/logs with the other reports (it used to be src/logs, i.e. _internal/src/logs
+# inside the installed app)
+os.makedirs(LOGS_DIR, exist_ok=True)
+log_file = os.path.join(LOGS_DIR, 'bot.log')
 
 # Configure root logger with GUI-friendly settings
 try:
@@ -457,7 +455,7 @@ class TelegramMediaBot:
             return
 
         if data in ("xp_media", "xp_both", "xp_shot"):
-            from web.x_profile_downloader import XProfileDownloader
+            from downloaders.x_profile_downloader import XProfileDownloader
             await XProfileDownloader().on_mode_chosen(
                 data, user_id, query.message, self.folder_navigator
             )
@@ -1036,11 +1034,11 @@ class TelegramMediaBot:
 
     def _flow_waiting(self, user_id: int) -> bool:
         """True while the user still has to answer a prompt (folder selector, or X-account mode choice)."""
-        from web.x_profile_downloader import has_pending_scan
+        from downloaders.x_profile_downloader import has_pending_scan
         return self.folder_navigator.is_awaiting_folder_selection(user_id) or has_pending_scan(user_id)
 
     def _abandon_flow(self, user_id: int):
-        from web.x_profile_downloader import pop_pending_scan
+        from downloaders.x_profile_downloader import pop_pending_scan
         self.folder_navigator.clear_user_state(user_id)
         pop_pending_scan(user_id)
 
@@ -1113,7 +1111,7 @@ class TelegramMediaBot:
         selected_folder = nav.get_selected_path(user_id)
         scan = None
         if pending_url and url_type == 'x_profile':
-            from web.x_profile_downloader import pop_pending_scan
+            from downloaders.x_profile_downloader import pop_pending_scan
             scan = pop_pending_scan(user_id)
         nav.clear_user_state(user_id)
 
@@ -1878,7 +1876,7 @@ class TelegramMediaBot:
         try:
             os.makedirs(folder, exist_ok=True)
             if uid.startswith('xprofile_'):              # one photo / video of an X account download
-                from web.x_profile_downloader import _fetch
+                from downloaders.x_profile_downloader import _fetch
                 path = os.path.join(folder, name)
                 await self._safe_edit(status, f"⬇️ 重新下載中：{name}")
                 # _fetch writes <path>.part and then replaces the file (a broken one of the same name too)

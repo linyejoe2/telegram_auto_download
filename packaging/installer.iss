@@ -1,10 +1,12 @@
 [Setup]
+; This script lives in packaging/: every relative path below (dist, assets, installer_output) is from the project root
+SourceDir=..
 ; NOTE: The value of AppId uniquely identifies this application.
 ; Do not use the same AppId value in installers for other applications.
 AppId={{A5B3C2D1-E4F6-4A7B-8C9D-1E2F3A4B5C6D}}
 AppName=Telegram Auto Download Bot
-AppVersion=3.13.2
-AppVerName=Telegram Auto Download Bot v3.13.2
+AppVersion=3.13.3
+AppVerName=Telegram Auto Download Bot v3.13.3
 AppPublisher=Telegram Auto Download Bot
 AppPublisherURL=https://github.com/your-repo/telegram_auto_download
 AppSupportURL=https://github.com/your-repo/telegram_auto_download/issues
@@ -14,7 +16,7 @@ DisableProgramGroupPage=yes
 ; Remove the following line to run in administrative install mode (install for all users)
 PrivilegesRequired=lowest
 OutputDir=installer_output
-OutputBaseFilename=TelegramAutoDownload-Setup-v3.13.2
+OutputBaseFilename=TelegramAutoDownload-Setup-v3.13.3
 SetupIconFile=assets\icon.ico
 ; lzma2/fast: ~6s instead of ~90s for a slightly bigger installer (104 MB -> 132 MB)
 Compression=lzma2/fast
@@ -34,7 +36,7 @@ Name: "startmenu"; Description: "Create Start Menu entry"; GroupDescription: "{c
 
 [Files]
 Source: "dist\TelegramAutoDownload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "fix_windows_security.bat"; DestDir: "{app}"; Flags: ignoreversion
+Source: "packaging\fix_windows_security.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "assets\*"; DestDir: "{app}\assets\"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files

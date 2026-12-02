@@ -6,8 +6,8 @@ from PyInstaller.utils.hooks import collect_submodules, collect_data_files, coll
 
 block_cipher = None
 
-# Get the project root directory
-project_root = os.path.dirname(os.path.abspath(SPEC))
+# The spec lives in packaging/; the project root is one level up
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(SPEC)))
 
 # Collect hidden imports - all modules that might not be detected automatically
 hiddenimports = [
@@ -125,8 +125,8 @@ hiddenimports = [
     'library.people',
     'src.video_loader',
     'src.diagnostics',
-    'web.post_text',
-    'web.avple_downloader',
+    'downloaders.post_text',
+    'downloaders.avple_downloader',
 
     # custom
     'imagehash',
@@ -195,7 +195,7 @@ except Exception:
 
 # Analysis configuration
 a = Analysis(
-    ['main.py'],
+    [os.path.join(project_root, 'main.py')],
     pathex=[project_root],
     binaries=binaries,
     datas=datas,
@@ -283,7 +283,7 @@ exe = EXE(
     entitlements_file=None,
     icon=os.path.join(project_root, 'assets', 'icon.ico'),
     version=os.path.join(project_root, 'version_info.txt'),
-    manifest=os.path.join(project_root, 'app.manifest'),  # Add Windows manifest
+    manifest=os.path.join(project_root, 'packaging', 'app.manifest'),  # Add Windows manifest
     uac_admin=False,  # Don't require admin privileges
     uac_uiaccess=False,
 )

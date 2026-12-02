@@ -1,1 +1,1 @@
-Update versoin $ARGUMENTS to @app.manifest @installer.iss @package_windows.bat
+Update version $ARGUMENTS (version only, no docs; /update-release also updates the docs) in @packaging/app.manifest (`X.Y.Z.0`), @packaging/installer.iss (AppVersion, AppVerName, OutputBaseFilename), @package_windows.bat (APP_VERSION), @packaging/create_version_info.py, @src/__init__.py, @src/ui.py (`self.version`), @frontend/package.json (`version`), the title and installer filename in @README.md and line 7 of @CLAUDE.md

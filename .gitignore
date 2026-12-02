@@ -128,7 +128,6 @@ dmypy.json
 *.session-journal
 
 # Config files with API keys
-config.py
 .env
 
 # Downloaded files and temporary directories
@@ -172,17 +171,16 @@ installer_output/
 build_env/
 .build_env/
 
-# Build artifacts
+# Build artifacts (made by packaging/create_version_info.py and packaging/create_icon.py)
 version_info.txt
 assets/
 *.ico
+# ...but the web library's favicon is a committed source file (frontend/scripts/create_web_icons.py)
+!frontend/public/favicon.ico
 
 # Windows installer files
 *.exe
 *.msi
-
-# Build dependencies (keep requirements files)
-# requirements-build.txt is tracked
 
 # Temporary build files
 *.tmp
@@ -194,9 +192,6 @@ installer_*.log
 *.pfx
 *.p12
 *.cer
-
-# Chocolatey packages (if using choco)
-chocolatey/
 
 # Visual Studio build files
 *.vcxproj*
@@ -243,9 +238,8 @@ py-env/
 
 # Build System Summary
 # ===================
-# Keep in repo: *.bat, *.py, *.spec, *.iss, *.md, requirements*.txt
-# Ignore: build/, dist/, installer_output/, build_env/, assets/, *.exe, *.ico
-# This allows source files to be tracked while ignoring generated artifacts
+# Keep in repo: package_windows.bat, packaging/ (spec, installer, manifest, generators), *.md, requirements.txt
+# Ignore: build/, dist/, installer_output/, build_env/, assets/, version_info.txt, *.exe, *.ico (except the web favicon)
 
 # Web library: frontend dependencies and build output (built by package_windows.bat / npm run build)
 frontend/node_modules/

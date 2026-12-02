@@ -1,5 +1,5 @@
 """
-web/url_parser.py — URL detection and dispatch to site-specific downloaders.
+downloaders/url_parser.py — URL detection and dispatch to site-specific downloaders.
 """
 
 import re

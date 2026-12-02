@@ -1,5 +1,5 @@
 """
-web/youtube_downloader.py — Download YouTube videos via yt-dlp.
+downloaders/x_downloader.py — Download videos from X (Twitter) via yt-dlp.
 
 Flow:
   1. start_flow()  — fetch metadata, store pending_url, show folder keyboard
@@ -15,21 +15,21 @@ import uuid
 
 logger = logging.getLogger(__name__)
 
-# Ensure the project root is importable (for src.phasher, src.records)
+# Ensure the project root is importable (for src.records)
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 
-class YouTubeDownloader:
+class XDownloader:
 
     # ─── metadata ────────────────────────────────────────────────────────────
 
     async def get_info(self, url: str) -> dict | None:
-        """Fetch video metadata without downloading (runs in a thread)."""
+        """Fetch post metadata without downloading (runs in a thread)."""
         import yt_dlp
 
-        opts = {'quiet': True, 'no_warnings': True}
+        opts = {'quiet': True, 'no_warnings': True, 'cookiesfrombrowser': ('firefox',)}
         loop = asyncio.get_event_loop()
 
         def _extract():
@@ -39,41 +39,46 @@ class YouTubeDownloader:
         try:
             return await loop.run_in_executor(None, _extract)
         except Exception as e:
-            logger.error(f"YouTube 影片資訊獲取失敗: {e}")
+            logger.error(f"X 影片資訊獲取失敗: {e}")
             return None
 
     # ─── step 1: show info + folder picker ───────────────────────────────────
 
     async def start_flow(self, url: str, user_id: int, processing_msg, folder_navigator) -> None:
         """Fetch metadata, attach pending_url to NavigationState, show folder keyboard."""
-        await processing_msg.edit_text("🔍 正在獲取影片資訊...")
+        await processing_msg.edit_text("🔍 正在獲取 X 貼文資訊...")
 
         info = await self.get_info(url)
         if not info:
-            await processing_msg.edit_text("❌ 無法獲取影片資訊，請確認網址是否正確")
+            await processing_msg.edit_text("❌ 無法獲取影片資訊，請確認網址是否正確或貼文是否包含影片")
             return
 
-        title = info.get('title', 'Unknown')
+        # X posts: 'description' holds the tweet text; fall back to 'title'
+        description = info.get('description') or info.get('title') or ''
+        uploader = info.get('uploader') or info.get('uploader_id') or 'Unknown'
         duration = info.get('duration') or 0
         filesize = info.get('filesize') or info.get('filesize_approx') or 0
 
+        # Trim long tweet text for display
+        preview = description[:80] + ('…' if len(description) > 80 else '')
         duration_str = f"{int(duration) // 60}:{int(duration) % 60:02d}" if duration else "未知"
         size_str = f"{filesize / (1024 ** 2):.1f} MB" if filesize else "未知"
 
-        # Set pending_url BEFORE start_folder_selection (it doesn't reset these fields)
+        # Set pending_url BEFORE start_folder_selection (doesn't reset these fields)
         state = folder_navigator.get_user_state(user_id)
         state.pending_url = url
-        state.url_type = 'youtube'
+        state.url_type = 'x'
 
         nav_text, markup = folder_navigator.start_folder_selection(user_id, [], {})
 
-        # start_folder_selection doesn't touch pending_url/url_type, but re-assert to be safe
+        # Re-assert after start_folder_selection as a safety measure
         state = folder_navigator.get_user_state(user_id)
         state.pending_url = url
-        state.url_type = 'youtube'
+        state.url_type = 'x'
 
         info_text = (
-            f"🎬 {title}\n"
+            f"🐦 @{uploader}\n"
+            f"{preview}\n"
             f"⏱ 時長: {duration_str}  📦 大小: {size_str}\n\n"
             f"{nav_text}"
         )
@@ -87,15 +92,14 @@ class YouTubeDownloader:
         and record in the database.
         """
         import yt_dlp
-        from src.phasher import get_video_phash_from_path
+        from downloaders.phasher import get_video_phash_from_path
         from src.records import DownloadRecords
-        from web import post_text
+        from downloaders import post_text
 
         os.makedirs(dest_dir, exist_ok=True)
 
-        # UUID suffix lets us reliably identify the output file after download
         uid = uuid.uuid4().hex[:8]
-        outtmpl = os.path.join(dest_dir, f'%(title)s_{uid}.%(ext)s')
+        outtmpl = os.path.join(dest_dir, f'x_{uid}.%(ext)s')
 
         loop = asyncio.get_event_loop()
         last_edit = [0.0]
@@ -128,6 +132,7 @@ class YouTubeDownloader:
             'quiet': True,
             'no_warnings': True,
             'progress_hooks': [_progress_hook],
+            'cookiesfrombrowser': ('firefox',),
         }
 
         error: list = [None]
@@ -146,7 +151,7 @@ class YouTubeDownloader:
             await processing_msg.edit_text(f"❌ 下載失敗: {error[0]}")
             return
 
-        # Locate the output file via the UUID suffix
+        # Locate output file via UUID suffix
         matches = [
             os.path.join(dest_dir, f)
             for f in os.listdir(dest_dir)
@@ -170,7 +175,7 @@ class YouTubeDownloader:
             logger.warning(f"pHash 計算失敗: {e}")
             phash = None
 
-        file_unique_id = phash if phash else f"yt_{file_size}_{abs(hash(url))}"
+        file_unique_id = phash if phash else f"x_{file_size}_{abs(hash(url))}"
 
         # ── Duplicate check ──
         db = DownloadRecords()
