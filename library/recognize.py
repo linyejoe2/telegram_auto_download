@@ -4,9 +4,10 @@ library/recognize.py — AI 辨識 (v3.5.0): suggest 主演 by face and 系列 b
 辨識主演: OpenCV YuNet finds the faces in FRAMES frames of a video (or in the photo) and SFace turns
 each into a 128-number vector; the faces of one item are grouped into persons. Items already tagged
 with 主演 are the reference set (a single-actor item's main person is that actor; multi-actor items
-are matched person by person). A person whose face is close enough to an actor's references
-(cosine >= FACE_MATCH) gets that actor suggested; the others are grouped across the job as 未知人物
-the user can name.
+are matched person by person). A person gets an actor suggested only when the closest TOP_SHARE
+(10 %) of that actor's videos all reach FACE_MATCH (`top_share_score()`; an actor with 100 videos
+needs 10 of them that close); the others are grouped across the job as 未知人物 the user can name.
+Items that already have 主演 (e.g. typed when downloading) get no new actor suggested.
 
 辨識系列: a series = the same person (主演 tag or face) in the same outfit. A vision model on Ollama
 (OLLAMA_BASE_URL / OLLAMA_MODEL, set in the Windows app) describes the clothes of each item's main
@@ -55,8 +56,10 @@ DET_SCORE = 0.85           # YuNet face confidence
 MIN_FACE = 40              # px, short side of the face box in the scaled frame
 MAX_PERSONS = 4            # persons kept per item (the most seen)
 SAME_IN_ITEM = 0.36        # SFace cosine: OpenCV's own "same person" line, used inside one item
-FACE_MATCH = 0.40          # an actor is suggested at this face similarity or more
-FACE_CLUSTER = 0.42        # 未知人物 / series identity across different items
+FACE_MATCH = 0.50          # an actor is suggested when the closest TOP_SHARE of their videos reach this
+TOP_SHARE = 0.10           # ... share of the actor's videos (at least one) that must be that close
+TAG_MATCH = 0.40           # which face of an item tagged with 主演 is which actor (the tag says they're in it)
+FACE_CLUSTER = 0.50        # 未知人物 / series identity across different items
 HINT_MIN = 0.25            # 未知人物: show the closest actor from this similarity on
 OUTFIT_SAME = 60           # the vision model's confidence needed for "same outfit"
 NEIGHBORS = 4              # outfit pairs checked per item when a person has many items
@@ -128,6 +131,22 @@ def model_path(key: str, download: bool = True) -> Optional[str]:
             raise RuntimeError(f'人臉模型 {name} 下載不完整')
         os.replace(tmp, target)
         return target
+
+
+def top_share_score(sims, videos) -> Optional[float]:
+    """How close a face is to a person, given its similarity to each of their reference faces and the
+    video (version group or item) each reference comes from: the best similarity per video, then the
+    k-th best of those, k = ceil(videos x TOP_SHARE) (at least 1). `score >= FACE_MATCH` therefore
+    means the closest 10 % of the person's videos are all that similar (100 videos -> 10 of them), so
+    one look-alike video is not enough. None when there are no references."""
+    best = {}
+    for s, v in zip(np.asarray(sims, dtype=np.float32).tolist(), videos):
+        if s > best.get(v, -2.0):
+            best[v] = s
+    if not best:
+        return None
+    values = sorted(best.values(), reverse=True)
+    return values[max(1, math.ceil(len(values) * TOP_SHARE)) - 1]
 
 
 class FaceModel:
@@ -828,7 +847,7 @@ class Recognizer:
             left, assigned = list(item['actors']), {}
             for pi in range(len(data['persons'])):
                 best = self._best(refs, data['feats'][pi], item, among=left)
-                if best and best[1] >= FACE_MATCH:
+                if best and best[1] >= TAG_MATCH:
                     assigned[pi] = best[0]
                     left = [a for a in left if a.lower() != best[0].lower()]
             rest = [pi for pi in range(len(data['persons'])) if pi not in assigned]
@@ -866,7 +885,8 @@ class Recognizer:
 
     @staticmethod
     def _best(refs: dict, feat, item: dict, among=None) -> Optional[tuple]:
-        """(actor name, score) of the closest actor; the item's own faces and its other versions don't count."""
+        """(actor name, score) of the closest actor by `top_share_score()`; the item's own faces and its
+        other versions don't count."""
         wanted = {a.lower() for a in among} if among is not None else None
         best = None
         for key, r in refs.items():
@@ -878,9 +898,8 @@ class Recognizer:
                     if vid != item['id'] and not (g and g == item['group'])]
             if not keep:
                 continue
-            sims = np.sort(r['matrix'][keep] @ feat)[::-1]
-            score = float(sims[:3].mean())
-            if best is None or score > best[1]:
+            score = top_share_score(r['matrix'][keep] @ feat, [r['groups'][i] or r['items'][i] for i in keep])
+            if score is not None and (best is None or score > best[1]):
                 best = (r['name'], score)
         return best
 
@@ -904,6 +923,12 @@ class Recognizer:
     def _actor_job(self, job: dict) -> dict:
         found, skipped = self._analyze_targets(job)
         refs, own, _ = self._actor_refs(job, {item['id']: data for item, data in found})
+        # items that already have 主演 (typed when downloading, or tagged by hand): no new actor, their
+        # faces only serve as references of the actors they have
+        tagged_items = [item for item, _ in found if item['actors']]
+        found = [(item, data) for item, data in found if not item['actors']]
+        for item in tagged_items:
+            skipped.append({'item': self._ref(item), 'reason': f"已有主演（{'、'.join(item['actors'])}），不辨識新主演"})
         self._step(job, '比對人臉', 0, 1)
         matches, strangers, already = {}, [], 0
         for item, data in found:
@@ -941,7 +966,7 @@ class Recognizer:
             unknown.append({'key': f'u{len(unknown)}', 'members': c['members'], 'state': 'pending', 'name': '',
                             'hint': {'actor': hint[0][0], 'score': hint[0][1]} if hint else None})
         return {'matches': matches, 'unknown': unknown, 'skipped': skipped, 'already': already,
-                'actors': len(refs), 'threshold': round(FACE_MATCH * 100)}
+                'actors': len(refs), 'threshold': round(FACE_MATCH * 100), 'top_share': round(TOP_SHARE * 100)}
 
     # ── 辨識系列 ──
 

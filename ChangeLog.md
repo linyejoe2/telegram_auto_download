@@ -1,5 +1,16 @@
 # ChangeLog
 
+## [3.14.1] - 2026-12-03 - Version In Web Menu
+### Added
+- The web library's ☰ side bar (`frontend/src/components/AppMenu.jsx`) shows the release in small grey text under 登出: 「Telegram Auto Download v3.14.1」; the number comes from `import { version } from '../../package.json'` (`frontend/package.json`, kept in sync by `/update-release`; only that field is bundled), so it is the version of the built frontend
+
+## [3.14.0] - 2026-12-03 - Stricter Actor Recognition
+### Added
+- Person thumbnail choice: `People.set_cover(pid, vid)` stores `person['cover']` = {uid, pi} in `people.json` (must be a face reference of that person, else 400 「這個項目沒有這個人的臉」), used by `overview()` / `detail()` while the face is still theirs (`detail()` adds `cover` + `cover_item`, `merge()` keeps the source's cover when the target has none); `POST /library/api/people/{pid}/cover` {item} (`server.py`), `api.setPersonCover()`; `People.jsx` person page: ☆ / ★ next to each item with a face (current = ★ + amber ring), hint 「按 ☆ 把那張臉設為縮圖」
+### Changed
+- Items that already have 主演 not added by the people database (typed at download, tagged by hand; any actor not in `auto_actors`) are not recognised for new actors: `People._recognize()` only sets `people_scan` and drops the item's `face` refs (no new 未命名人物; `_sync()` / `_derive()` still use their faces as references); `Recognizer._actor_job` skips them too (skipped reason 「已有主演（…），不辨識新主演」); the 人物 status line says so
+- Stricter matching: new `recognize.top_share_score(sims, videos)` (best similarity per video / version group, own faces and versions excluded, then the k-th best, k = ceil(videos x `TOP_SHARE` 0.10)) replaces "mean of the 3 closest references"; `FACE_MATCH` 0.40 -> 0.50 (an actor with 100 videos needs 10 that close), `FACE_CLUSTER` 0.42 -> 0.50; used by `People._ranked()` (`_index()` now returns refs per pid) and `Recognizer._best()`; new `TAG_MATCH` 0.40 only picks which face of an already-tagged item is which actor (`People._derive`, `Recognizer._actor_refs`); AI job result adds `top_share`, `Recognition.jsx` explains the rule; earlier auto tags / unnamed people stay and scanned items are not re-checked
+
 ## [3.13.3] - 2026-12-02 - Project Cleanup
 ### Changed
 - Folders reorganised: the `web/` package is now `downloaders/` (it was easily mixed up with `library/`, the web library; `src/phasher.py` moved there too); build inputs (`telegram_bot.spec`, `installer.iss` with `SourceDir=..`, `app.manifest`, `create_icon.py`, `create_version_info.py`, `fix_windows_security.bat`) are in `packaging/` (`package_windows.bat` stays at the root and is used the same way); `create_web_icons.py` is in `frontend/scripts/`; `.github/workflows/release.yml` updated (Python 3.12, Node 20, no requirements-build step)

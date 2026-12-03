@@ -7,10 +7,14 @@ see library/recognize.py):
     (re-derived whenever the item's tags or file change);
   - unnamed people are faces seen in new items that matched nobody; their references are kept here.
 New items (seen by the library after the database was created) are recognised as soon as their
-screenshots are ready: a face matching a named person (similarity >= recognize.FACE_MATCH) gets that
-主演 tag automatically (marked in the sidecar's `auto_actors`), a face matching an unnamed person joins
-it, any other face starts a new 未命名人物. Existing items are only recognised after 「掃描全部未掃描的
-項目」 on the 人物 page (`scan_all`, survives restarts).
+screenshots are ready: a face matching a named person gets that 主演 tag automatically (marked in the
+sidecar's `auto_actors`), a face matching an unnamed person joins it, any other face starts a new
+未命名人物. A match needs the closest 10 % of the person's videos to reach recognize.FACE_MATCH
+(`recognize.top_share_score()`: 100 videos -> 10 of them). Items that already have 主演 that weren't
+added here (typed when downloading, tagged by hand) are not recognised: their faces only become the
+references of those actors. Existing items are only recognised after 「掃描全部未掃描的項目」 on the
+人物 page (`scan_all`, survives restarts). A person's thumbnail is the face picked on the person page
+(`cover` = {uid, pi}), else the first face.
 
 Tags stay the source of truth: renaming / merging / deleting a person renames / removes the 主演 tag on
 the items, removing an item from a person removes the tag and remembers it in the item's `not_people`
@@ -31,7 +35,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from . import media
-from .recognize import FACE_MATCH, MEDIA_URL, FaceModel, analyze
+from .recognize import FACE_MATCH, MEDIA_URL, TAG_MATCH, FaceModel, analyze, top_share_score
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +59,7 @@ class People:
         self._reset()
 
     def _reset(self):
-        self.people: Dict[str, dict] = {}       # pid -> {id, name, num, created}
+        self.people: Dict[str, dict] = {}       # pid -> {id, name, num, created, cover?: {uid, pi}}
         self.refs: List[dict] = []              # {pid, uid, pi, src: 'tag'|'face', feat}
         self.tagged: Dict[str, str] = {}        # item uid -> tags/file key the tag references were made for
         self.since = time.time()                # items the library saw after this are "new"
@@ -253,27 +257,30 @@ class People:
 
     def _index(self):
         if self._matrix is None:
+            by_pid: Dict[str, List[int]] = {}
+            for i, r in enumerate(self.refs):
+                by_pid.setdefault(r['pid'], []).append(i)
             self._matrix = (np.stack([r['feat'] for r in self.refs]) if self.refs else np.zeros((0, 128), np.float32),
-                            np.array([r['pid'] for r in self.refs]), np.array([r['uid'] for r in self.refs]))
+                            [r['uid'] for r in self.refs], by_pid)
         return self._matrix
 
     def _ranked(self, feat, uid: str, group_of: Dict[str, str], skip=(), only=None) -> List[tuple]:
-        """[(score, pid)] best first: mean of the 3 closest references; the item's own faces and its
-        other versions don't count."""
-        matrix, pids, uids = self._index()
+        """[(score, pid)] best first, score = `top_share_score()` (the similarity the closest 10 % of the
+        person's videos reach); the item's own faces and its other versions don't count."""
+        matrix, uids, by_pid = self._index()
         if not len(matrix):
             return []
-        group = group_of.get(uid)
-        keep = uids != uid
-        if group:
-            keep &= np.array([group_of.get(u) != group for u in uids])
+        own = group_of.get(uid) or uid
+        videos = [group_of.get(u) or u for u in uids]
         sims = matrix @ feat
         out = []
-        for pid in set(pids[keep].tolist()):
+        for pid, rows in by_pid.items():
             if pid in skip or (only is not None and pid not in only):
                 continue
-            s = np.sort(sims[keep & (pids == pid)])[::-1][:3]
-            out.append((float(s.mean()), pid))
+            keep = [i for i in rows if uids[i] != uid and videos[i] != own]
+            score = top_share_score(sims[keep], [videos[i] for i in keep]) if keep else None
+            if score is not None:
+                out.append((score, pid))
         return sorted(out, reverse=True)
 
     def _drop_refs(self, cond):
@@ -364,13 +371,13 @@ class People:
         if len(pids) == 1:
             ranked = [(self._ranked(feats[pi], uid, group_of, only={pids[0]}) or [(0.0, None)])[0][0]
                       for pi in range(count)]
-            best = int(np.argmax(ranked)) if count > 1 and max(ranked) >= FACE_MATCH else 0
+            best = int(np.argmax(ranked)) if count > 1 and max(ranked) >= TAG_MATCH else 0
             assigned[best] = pids[0]
         else:
             left = list(pids)
             for pi in range(count):
                 ranked = self._ranked(feats[pi], uid, group_of, only=set(left))
-                if ranked and ranked[0][0] >= FACE_MATCH:
+                if ranked and ranked[0][0] >= TAG_MATCH:
                     assigned[pi] = ranked[0][1]
                     left.remove(ranked[0][1])
             rest = [pi for pi in range(count) if pi not in assigned]
@@ -387,6 +394,14 @@ class People:
     # ── recognising an item ──
 
     def _recognize(self, e: dict):
+        autos = {a.lower() for a in e['auto']}
+        if any(a.lower() not in autos for a in e['actors']):
+            # 主演 typed when downloading / tagged by hand: no new actor, no 未命名人物; the faces of those
+            # actors are set by _sync() / _derive()
+            with self._lock:
+                self._drop_refs(lambda r: r['uid'] == e['uid'] and r['src'] == 'face')
+            self.library.set_fields(e['vid'], {'people_scan': e['mtime']})
+            return
         data = self._faces(e)
         snap_groups = {x['uid']: x['group'] for x in self._snapshot()}
         add = []
@@ -464,9 +479,11 @@ class People:
         with self._lock:
             self._load()
             faces, face_count = {}, {}           # pid -> {uid: person index}, pid -> references
+            have = set()                         # (pid, uid, person index) of every reference
             for r in self.refs:
                 faces.setdefault(r['pid'], {}).setdefault(r['uid'], r['pi'])
                 face_count[r['pid']] = face_count.get(r['pid'], 0) + 1
+                have.add((r['pid'], r['uid'], r['pi']))
             people = list(self.people.items())
             status, scan_all = dict(self.status), self.scan_all
         out = []
@@ -480,24 +497,53 @@ class People:
                 count, autos = len(items), 0
             if not count and not p['name']:
                 continue
+            cover = self._chosen_cover(pid, p, by_uid, have)
             face_uid = next((u for u in mine if u in by_uid), None)
-            if face_uid:
+            if not cover and face_uid:
                 cover = f"{MEDIA_URL}/{by_uid[face_uid]['vid']}/ai/face_{mine[face_uid] + 1}.jpg"
-            else:
+            elif not cover:
                 cover = next((e['cover'] for e in items if e['cover']), None)
             out.append({'id': pid, 'name': p['name'], 'label': self.label(p), 'num': p['num'], 'count': count,
                         'auto': autos, 'cover': cover, 'faces': face_count.get(pid, 0)})
         unscanned = sum(1 for e in snap if e['ready'] and e['people_scan'] != e['mtime'])
         return {'people': out, 'status': status, 'scan_all': scan_all, 'unscanned': unscanned, 'items': len(snap)}
 
+    @staticmethod
+    def _chosen_cover(pid: str, person: dict, by_uid: Dict[str, dict], have: set) -> Optional[str]:
+        """URL of the face picked as the person's thumbnail, while that face is still one of theirs."""
+        c = person.get('cover')
+        if not c or c.get('uid') not in by_uid or (pid, c['uid'], c.get('pi')) not in have:
+            return None
+        return f"{MEDIA_URL}/{by_uid[c['uid']]['vid']}/ai/face_{c['pi'] + 1}.jpg"
+
     def detail(self, pid: str) -> Optional[dict]:
         snap = self._snapshot()
+        by_uid = {e['uid']: e for e in snap}
         with self._lock:
             p = self.people.get(pid)
             if not p:
                 return None
-            return {'id': pid, 'name': p['name'], 'label': self.label(p), 'num': p['num'],
+            have = {(r['pid'], r['uid'], r['pi']) for r in self.refs if r['pid'] == pid}
+            cover = self._chosen_cover(pid, p, by_uid, have)
+            return {'id': pid, 'name': p['name'], 'label': self.label(p), 'num': p['num'], 'cover': cover,
+                    'cover_item': by_uid[p['cover']['uid']]['vid'] if cover else None,
                     'items': self._members(pid, snap)}
+
+    def set_cover(self, pid: str, vid: str) -> dict:
+        """Use the person's face in item `vid` as their thumbnail on the 人物 pages."""
+        snap = {e['vid']: e for e in self._snapshot()}
+        with self._lock:
+            p = self.people.get(pid)
+            if not p:
+                raise KeyError(pid)
+            e = snap.get(vid)
+            ref = next((r for r in self.refs if e and r['pid'] == pid and r['uid'] == e['uid']), None)
+            if not ref:
+                raise ValueError('這個項目沒有這個人的臉')
+            p['cover'] = {'uid': ref['uid'], 'pi': ref['pi']}
+            self._changed()
+            self._save(force=True)
+        return {'cover': f"{MEDIA_URL}/{vid}/ai/face_{ref['pi'] + 1}.jpg"}
 
     def rename(self, pid: str, name: str) -> dict:
         """Name / rename a person (tags follow); a name that already exists merges into that person."""
@@ -545,6 +591,8 @@ class People:
             uid_vid = {e['uid']: e['vid'] for e in self._snapshot()}
             label_src, label_dst = self.label(src), self.label(dst)
             dst['name'] = final
+            if not dst.get('cover') and src.get('cover'):
+                dst['cover'] = src['cover']
             if src['name'] and src['name'] != final:
                 self.library.replace_actor(src['name'], final)
             for owner, had in ((into, label_dst != final), (pid, not src['name'])):

@@ -151,6 +151,7 @@ class LibraryServer:
         r.add_post(PREFIX + '/api/people/{pid}/rename', self.people_rename)
         r.add_post(PREFIX + '/api/people/{pid}/merge', self.people_merge)
         r.add_post(PREFIX + '/api/people/{pid}/remove', self.people_remove)
+        r.add_post(PREFIX + '/api/people/{pid}/cover', self.people_cover)
         r.add_post(PREFIX + '/api/rescan', self.rescan)
         r.add_get(PREFIX + '/api/history', self.history)
         r.add_post(PREFIX + '/api/history/redownload', self.redownload)
@@ -490,6 +491,11 @@ class LibraryServer:
         """{items: [id]}: not this person (tag removed, never added again)."""
         body = await self._body(request)
         return await self._people_call(self.people.remove_items, request.match_info['pid'], self._strings(body.get('items')))
+
+    async def people_cover(self, request: web.Request):
+        """{item: id}: use the person's face in that item as their thumbnail."""
+        body = await self._body(request)
+        return await self._people_call(self.people.set_cover, request.match_info['pid'], str(body.get('item') or ''))
 
     async def people_delete(self, request: web.Request):
         return await self._people_call(self.people.delete, request.match_info['pid'])

@@ -452,7 +452,10 @@ function ActorResult({ job, tags, onApply, onOpen }) {
       </Section>
 
       <p className="text-xs text-neutral-500">
-        相似度是臉部特徵的接近程度，{r.threshold} 以上通常是同一個人。比對對象：{r.actors} 位已標記的主演。
+        {r.top_share
+          ? `相似度是這位主演最像的前 ${r.top_share}% 影片都達到的臉部相似度（例如標了 100 部，要有 10 部都夠像），${r.threshold} 以上才會建議。已有主演的項目不辨識新主演。`
+          : `相似度是臉部特徵的接近程度，${r.threshold} 以上通常是同一個人。`}
+        比對對象：{r.actors} 位已標記的主演。
         {r.already > 0 && ` 另有 ${r.already} 個人臉已經標了正確的主演，沒有列出。`}
       </p>
       <Skipped list={r.skipped} />

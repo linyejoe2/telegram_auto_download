@@ -75,6 +75,7 @@ export const api = {
   renamePerson: (id, name) => request('POST', `${API}/people/${id}/rename`, { name }),
   mergePerson: (id, into) => request('POST', `${API}/people/${id}/merge`, { into }),
   removeFromPerson: (id, items) => request('POST', `${API}/people/${id}/remove`, { items }),
+  setPersonCover: (id, item) => request('POST', `${API}/people/${id}/cover`, { item }),
   deletePerson: (id) => request('DELETE', `${API}/people/${id}`),
 }
 

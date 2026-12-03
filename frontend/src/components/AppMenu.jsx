@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
+// the release number, kept in sync with the app by /update-release (only `version` is bundled)
+import { version } from '../../package.json'
 
 // The ☰ button at the top right of every page opens the right side bar: the pages (媒體庫 / 下載紀錄 /
 // 人物 / AI 辨識 / 設定) and 登出. The left side bar of the library is the folder tree. Closes on the backdrop, ✕, Esc
@@ -95,6 +97,7 @@ export default function AppMenu({ onLogout }) {
                 <span className="w-6 text-center text-lg leading-6">⎋</span>
                 登出
               </button>
+              <p className="px-3 pt-1 text-[11px] text-neutral-600">Telegram Auto Download v{version}</p>
             </div>
           </nav>
         </div>,

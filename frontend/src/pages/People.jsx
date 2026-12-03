@@ -74,7 +74,7 @@ function StatusLine({ data }) {
           {s.total > 0 && ` ${s.done} / ${s.total}`}…
         </span>
       ) : (
-        <span>新加入的影片 / 圖片會自動辨識並加上主演</span>
+        <span>新加入的影片 / 圖片會自動辨識並加上主演（下載時已設定主演的項目不辨識新主演）</span>
       )}
       {s.error && <span className="text-red-300">錯誤：{s.error}</span>}
     </div>
@@ -310,6 +310,16 @@ export function PersonPage({ guard, onLogout }) {
     )
   }
 
+  function setCover(item) {
+    act(
+      () => api.setPersonCover(person.id, item.id),
+      (r) => {
+        setPerson((p) => ({ ...p, cover: r.cover, cover_item: item.id }))
+        notify('已設為縮圖')
+      },
+    )
+  }
+
   const toggle = (vid) =>
     setPicked((s) => {
       const next = new Set(s)
@@ -324,7 +334,9 @@ export function PersonPage({ guard, onLogout }) {
       </div>
     )
 
-  const cover = person?.items.find((i) => i.face)?.face
+  // thumbnail: the face picked with ☆, else the first face (as on the 人物 list)
+  const coverItem = person ? person.cover_item || person.items.find((i) => i.face)?.id : null
+  const cover = person?.cover || person?.items.find((i) => i.face)?.face
   const mergeOptions = [...others].sort((a, b) => (!!b.name - !!a.name) || a.label.localeCompare(b.label, 'zh-Hant'))
 
   return (
@@ -410,7 +422,7 @@ export function PersonPage({ guard, onLogout }) {
             <h2 className="font-medium">
               項目 <span className="text-sm font-normal text-neutral-500">{person.items.length}</span>
             </h2>
-            <span className="text-xs text-neutral-500">點選認錯的項目，再按「不是這個人」</span>
+            <span className="text-xs text-neutral-500">點選認錯的項目，再按「不是這個人」；按 ☆ 把那張臉設為縮圖</span>
             {picked.size > 0 && (
               <div className="ml-auto flex gap-2">
                 <button onClick={() => setPicked(new Set())} className="rounded-lg bg-neutral-800 px-3 py-1 text-sm hover:bg-neutral-700">
@@ -428,11 +440,18 @@ export function PersonPage({ guard, onLogout }) {
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
               {person.items.map((item) => {
                 const on = picked.has(item.id)
+                const isCover = item.face && item.id === coverItem
                 return (
                   <li key={item.id} className={`overflow-hidden rounded-xl bg-neutral-900 ring-2 ${on ? 'ring-red-500' : 'ring-transparent'}`}>
                     <button type="button" onClick={() => toggle(item.id)} className="relative block w-full" aria-pressed={on} title="選取（不是這個人）">
                       <Face src={item.cover} className="aspect-video w-full" />
-                      {item.face && <img src={item.face} alt="" className="absolute bottom-1 right-1 h-12 w-12 rounded-lg object-cover ring-2 ring-neutral-900" />}
+                      {item.face && (
+                        <img
+                          src={item.face}
+                          alt=""
+                          className={`absolute bottom-1 right-1 h-12 w-12 rounded-lg object-cover ring-2 ${isCover ? 'ring-amber-400' : 'ring-neutral-900'}`}
+                        />
+                      )}
                       {item.auto && <span className="absolute left-1 top-1 rounded bg-sky-600/90 px-1.5 py-0.5 text-[11px] text-white">自動</span>}
                       <span
                         className={`absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full text-xs ${
@@ -442,13 +461,27 @@ export function PersonPage({ guard, onLogout }) {
                         ✕
                       </span>
                     </button>
-                    <button
-                      onClick={() => navigate(`/v/${item.id}`, { state: { backPath: `/people/${person.id}` } })}
-                      className="block w-full truncate px-2 py-1.5 text-left text-xs text-neutral-300 hover:text-accent"
-                      title={`${item.folder ? `/${item.folder}/` : ''}${item.name}`}
-                    >
-                      {item.name}
-                    </button>
+                    <div className="flex items-center">
+                      <button
+                        onClick={() => navigate(`/v/${item.id}`, { state: { backPath: `/people/${person.id}` } })}
+                        className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-xs text-neutral-300 hover:text-accent"
+                        title={`${item.folder ? `/${item.folder}/` : ''}${item.name}`}
+                      >
+                        {item.name}
+                      </button>
+                      {item.face && (
+                        <button
+                          onClick={() => !isCover && setCover(item)}
+                          disabled={busy}
+                          className={`shrink-0 px-2 py-1.5 text-sm ${isCover ? 'text-amber-400' : 'text-neutral-500 hover:text-amber-300'}`}
+                          title={isCover ? '目前的縮圖' : '用這張臉當縮圖'}
+                          aria-label={isCover ? '目前的縮圖' : '用這張臉當縮圖'}
+                          aria-pressed={!!isCover}
+                        >
+                          {isCover ? '★' : '☆'}
+                        </button>
+                      )}
+                    </div>
                   </li>
                 )
               })}
