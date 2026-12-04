@@ -53,7 +53,10 @@ _PORNHUB_RE = re.compile(
 # avple.tv video pages (v3.11.0)
 _AVPLE_RE = re.compile(r'https?://(www\.)?avple\.tv/video/\d+', re.IGNORECASE)
 
-SUPPORTED_TEXT = 'YouTube、X (Twitter)、P站、avple.tv'
+# PikPak share links (v3.15.0): mypikpak.com/s/<share id>[/...][?pwd=<提取碼>]
+_PIKPAK_RE = re.compile(r'https?://(www\.)?mypikpak\.(com|net)/s/[\w-]+', re.IGNORECASE)
+
+SUPPORTED_TEXT = 'YouTube、X (Twitter)、P站、avple.tv、PikPak 分享'
 
 
 def extract_url(text: str) -> Optional[str]:
@@ -74,6 +77,8 @@ def detect_type(url: str) -> Optional[str]:
         return 'pornhub'
     if _AVPLE_RE.match(url):
         return 'avple'
+    if _PIKPAK_RE.match(url):
+        return 'pikpak'
     if extract_x_username(url):
         return 'x_profile'
     return None
@@ -113,6 +118,11 @@ async def handle_url(url: str, url_type: str, user_id: int, processing_msg, fold
         await AvpleDownloader().start_flow(url, user_id, processing_msg, folder_navigator)
         return True
 
+    if url_type == 'pikpak':
+        from .pikpak_downloader import PikPakDownloader
+        await PikPakDownloader().start_flow(url, user_id, processing_msg, folder_navigator)
+        return True
+
     await processing_msg.edit_text(f"❌ 不支援的連結類型，目前支援 {SUPPORTED_TEXT}")
     return False
 
@@ -148,5 +158,8 @@ async def download_confirmed(
     elif url_type == 'avple':
         from .avple_downloader import AvpleDownloader
         await AvpleDownloader().download(url, selected_path, processing_msg)
+    elif url_type == 'pikpak':
+        from .pikpak_downloader import PikPakDownloader
+        await PikPakDownloader().download(url, selected_path, processing_msg)
     else:
         await processing_msg.edit_text(f"❌ 不支援的下載類型: {url_type}")

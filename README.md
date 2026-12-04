@@ -1,4 +1,4 @@
-# Telegram Auto Download Bot v3.14.1
+# Telegram Auto Download Bot v3.15.0
 
 A high-performance Telegram bot that automatically downloads and backs up media from forwarded messages, media groups, and replies. Supports both CLI and GUI with interactive folder navigation, download-record tracking, and real-time progress.
 
@@ -24,7 +24,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
   Concurrent downloads (up to 5 files per message), several requests downloading in parallel (v3.12.0), real-time metrics, and progress display.
 
 - **🌐 URL Video Downloader**  
-  Send a YouTube, X (Twitter), Pornhub, or avple.tv link — the bot fetches metadata, lets you pick a folder, then downloads with live progress.
+  Send a YouTube, X (Twitter), Pornhub, avple.tv, or PikPak share link — the bot fetches metadata, lets you pick a folder, then downloads with live progress.
 
 - **🐦 X Account Download**  
   Send `https://x.com/<user>` — the bot scans the account, reports post/video/photo counts, then downloads all media and/or screenshots of posts.
@@ -74,7 +74,7 @@ The Diagnostics tab (v3.6.1) shows live CPU use per thread and child process and
 
 ### ✅ Recommended: Windows Installer
 
-1. **Download** `TelegramAutoDownload-Setup-v3.14.1.exe` from Releases  
+1. **Download** `TelegramAutoDownload-Setup-v3.15.0.exe` from Releases  
 2. **Install** — No Python required  
 3. **Launch** the app, configure API credentials in GUI  
 4. **Run** the bot (minimizes to system tray)
@@ -189,7 +189,7 @@ Line 1 = 主演 (several names separated by `,` `，` `、` `/` `;` `&`), line 2
 | `⏭ 跳過，直接下載` | Download without tags |
 | `❌ 取消（不下載）` | Cancel this item |
 
-No answer within 10 minutes downloads without tags. The tags are written into every downloaded file's record (主演 is merged with existing ones, 系列 is set), so the web library and 人物資料庫 show them; it works for forwards, albums, t.me links, YouTube / X / Pornhub / avple.tv, X accounts, `/chats` and the startup scan. Files skipped as already downloaded and re-downloads from 下載紀錄 are not tagged.
+No answer within 10 minutes downloads without tags. The tags are written into every downloaded file's record (主演 is merged with existing ones, 系列 is set), so the web library and 人物資料庫 show them; it works for forwards, albums, t.me links, YouTube / X / Pornhub / avple.tv / PikPak, X accounts, `/chats` and the startup scan. Files skipped as already downloaded and re-downloads from 下載紀錄 are not tagged.
 
 For Pornhub (the page's Pornstars) and avple.tv (the page's actors) the prompt also shows 「🎬 影片頁面上的主演：…」 (v3.13.0); tapping `🎬 使用影片資訊` uses those names (no 系列, neither site has one), nothing is added unless you tap it.
 
@@ -203,10 +203,13 @@ Send any supported video URL directly to the bot (no forwarding needed):
 | X / Twitter | `https://x.com/i/status/...` · `https://twitter.com/.../status/...` |
 | Pornhub | `https://www.pornhub.com/view_video.php?viewkey=...` · `interstitial?viewkey=...` · any Pornhub domain (www / cn / jp ..., pornhubpremium, `.org`) |
 | avple.tv | `https://avple.tv/video/<id>` |
+| PikPak share | `https://mypikpak.com/s/<share_id>` · with a 提取碼: `https://mypikpak.com/s/<share_id>?pwd=<提取碼>` |
 
 The bot fetches metadata (title, duration, size), then shows the folder selection keyboard. After confirming, it downloads the video, computes a perceptual hash for duplicate detection, and records it. For Pornhub and avple.tv the actors on the video page can be applied as 主演 with one button (v3.13.0).
 
 > **Note:** X and Pornhub downloads use Firefox browser cookies for authentication. Make sure you are logged in to those sites in Firefox on the same machine. avple.tv (v3.11.0) needs no cookies: its page is read with `curl_cffi` (installed by `requirements.txt`; from source run `pip install curl_cffi`) and the video stream is downloaded with yt-dlp; the folder prompt shows title, actors, length and tags, and the description holds the title, actors and tags.
+
+> **PikPak share (v3.15.0):** no PikPak account needed. The bot reads the whole share (sub folders included), shows the video / photo counts and total size, then downloads only videos and photos (apk, txt... are skipped) into the folder you pick, keeping the share's folder structure, 3 files at a time. For a share with a 提取碼 add `?pwd=<提取碼>` to the link. Sending the same link again downloads only what is missing. It uses PikPak's unofficial web API, so it may stop working if PikPak changes it.
 
 ## 🐦 X Account Download
 
@@ -239,9 +242,9 @@ Send `/chats` (owner only; also in the Telegram command menu) to list the groups
 
 ## 🧾 Request Queue & Startup Scan
 
-The bot accepts forwarded posts, albums, X/YouTube/avple.tv links and X account links even while downloads are running. Items wait in a queue (shown with their queue position) and are asked one at a time for the folder and 主演 / 系列 (or tap `♻️ 套用上一個`); once you answer, the download starts at once and the next item is asked right away (v3.12.0, before, the next selector appeared only after the download finished). Up to `PARALLEL_DOWNLOADS` (default 3, GUI Configuration > Downloads) downloads run together, but only one Telegram download at a time (they share the account's rate limit, so a long `/chats` download holds that slot while link downloads continue). A download waiting for a slot shows 「⏳ 等待下載空位（第 n 位）」 with a `❌ 取消（不下載）` button; running downloads cannot be cancelled (except `/chats` with `⏹`). Tap `❌ 取消` on a selector (or the X-account mode buttons) to skip an item; an unanswered selector times out after 30 minutes. Resumed `/chats` jobs and 下載紀錄 re-downloads go straight to the download slots. The queue is kept in memory and is dropped when the bot stops.
+The bot accepts forwarded posts, albums, X/YouTube/avple.tv/PikPak links and X account links even while downloads are running. Items wait in a queue (shown with their queue position) and are asked one at a time for the folder and 主演 / 系列 (or tap `♻️ 套用上一個`); once you answer, the download starts at once and the next item is asked right away (v3.12.0, before, the next selector appeared only after the download finished). Up to `PARALLEL_DOWNLOADS` (default 3, GUI Configuration > Downloads) downloads run together, but only one Telegram download at a time (they share the account's rate limit, so a long `/chats` download holds that slot while link downloads continue). A download waiting for a slot shows 「⏳ 等待下載空位（第 n 位）」 with a `❌ 取消（不下載）` button; running downloads cannot be cancelled (except `/chats` with `⏹`). Tap `❌ 取消` on a selector (or the X-account mode buttons) to skip an item; an unanswered selector times out after 30 minutes. Resumed `/chats` jobs and 下載紀錄 re-downloads go straight to the download slots. The queue is kept in memory and is dropped when the bot stops.
 
-On startup the bot checks the last `STARTUP_SCAN_COUNT` messages you sent it (default 30, `0` = off; also set in GUI Configuration > Bot Configuration > "Startup scan (messages)") against the download records and queues every forwarded channel post/album or X/YouTube/avple.tv link not yet downloaded, one item each. X account links are not scanned; forwards from supergroups/anonymous admins are skipped. Send `/rescan` (owner only, optional message count, e.g. `/rescan 50`) to run the same scan again at any time; items already in the queue are not added twice.
+On startup the bot checks the last `STARTUP_SCAN_COUNT` messages you sent it (default 30, `0` = off; also set in GUI Configuration > Bot Configuration > "Startup scan (messages)") against the download records and queues every forwarded channel post/album or X/YouTube/avple.tv/PikPak link not yet downloaded, one item each. X account links are not scanned; forwards from supergroups/anonymous admins are skipped. Send `/rescan` (owner only, optional message count, e.g. `/rescan 50`) to run the same scan again at any time; items already in the queue are not added twice.
 
 **Telegram rate limit (v3.9.1):** when Telegram answers "Flood control exceeded" the bot cannot reply for a while. It pauses its messages to that chat, shows waiting items again and sends 下載完成 once the wait is over, and then rescans automatically so forwarded posts and YouTube / X links you sent meanwhile are queued. `t.me` links sent during the wait must be sent again.
 
@@ -252,7 +255,7 @@ Send `/files` (owner only; also in the Telegram command menu) to browse the down
 - **Folder video preview:** `🎞 預覽資料夾影片 (n)` sends one screenshot (at 15s) of every video in the current folder as albums of 10, captioned with the relative path, timestamp and source link; `🎞 預覽資料夾內所有影片 (n)` also includes sub folders (shown only when they add videos). `▶️ 下一頁（剩餘 n 部）` generates the next 10 below the previous albums and shows `已預覽 x/y 部影片`; unreadable videos are skipped.
 - **Folder photo loading (v2.7.3):** `🖼 載入照片 (n)` / `🖼 載入所有照片 (n)` (with sub folders) send the folder's photos as albums of 10 (caption: relative path, size, source link) with the same lazy `▶️ 下一頁`.
 
-- **Details & source link:** `/files <file path>` shows size, modified time, location, video duration/resolution and download time, plus its source and a `🔗 開啟來源` button (Telegram post `https://t.me/c/<channel>/<message>`, the original YouTube/X/Pornhub/avple.tv URL, or `https://x.com/i/status/<id>` for X account downloads; "未知" if the file has no download record).
+- **Details & source link:** `/files <file path>` shows size, modified time, location, video duration/resolution and download time, plus its source and a `🔗 開啟來源` button (Telegram post `https://t.me/c/<channel>/<message>`, the original YouTube/X/Pornhub/avple.tv URL, the PikPak share link, or `https://x.com/i/status/<id>` for X account downloads; "未知" if the file has no download record).
 - **Single-file preview (`🖼 預覽`):** images are sent as a photo; videos as an album of 3 screenshots (at 15s, the middle and 15s before the end; videos under 45s use 10%/50%/90%).
 - **Load video (`📤 載入影片`):** uploads the video to the chat with Telethon (up to 2 GB, no Bot API 50 MB limit). Videos over 500 MB or above 4000 kbps are compressed first with ffmpeg (H.265, 720p, 2000 kbps; ffmpeg must be in PATH or set `FFMPEG_PATH`). The compressed copy is saved as a hidden `.<name>.720p_h265.mp4` in the same folder (not shown in the viewer) and re-used next time.
 - **Delete (`🗑 刪除`):** asks for confirmation first. Only files and empty folders can be deleted. The download record is kept, so the startup scan will not download a deleted file again.

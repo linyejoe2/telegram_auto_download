@@ -127,6 +127,7 @@ hiddenimports = [
     'src.diagnostics',
     'downloaders.post_text',
     'downloaders.avple_downloader',
+    'downloaders.pikpak_downloader',
 
     # custom
     'imagehash',

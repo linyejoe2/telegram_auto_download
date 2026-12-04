@@ -1363,8 +1363,12 @@ class TelegramMediaBot:
             try:
                 text_url = url_parser.extract_url(getattr(m, 'message', '') or '')
                 url_type = url_parser.detect_type(text_url) if text_url else None
-                if url_type in ('youtube', 'x', 'avple'):
-                    if text_url not in seen_urls and not db.is_url_downloaded(text_url):
+                if url_type in ('youtube', 'x', 'avple', 'pikpak'):
+                    check = text_url
+                    if url_type == 'pikpak':     # records keep <share url>?file=<id>, the link may have more
+                        from downloaders.pikpak_downloader import share_id_of, share_url
+                        check = share_url(share_id_of(text_url))
+                    if text_url not in seen_urls and not db.is_url_downloaded(check):
                         seen_urls.add(text_url)
                         units.append(('url', text_url, url_type))
                     continue
@@ -1814,7 +1818,7 @@ class TelegramMediaBot:
         has_chat = record.get('chat_id') or record.get('candidate_chats')
         if not uid.startswith('xprofile_') and not is_url and not (has_chat and record.get('message_id')):
             return '這筆紀錄沒有來源頻道 / 訊息資訊，無法重新下載'
-        if is_url and not uid.startswith('xprofile_') and url_parser.detect_type(file_id) not in ('youtube', 'x', 'pornhub', 'avple'):
+        if is_url and not uid.startswith('xprofile_') and url_parser.detect_type(file_id) not in ('youtube', 'x', 'pornhub', 'avple', 'pikpak'):
             return '不支援重新下載這種連結'
         asyncio.run_coroutine_threadsafe(self._submit_redownload(record, replace), loop)
         return None

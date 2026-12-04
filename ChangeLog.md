@@ -1,5 +1,11 @@
 # ChangeLog
 
+## [3.15.0] - 2026-12-03 - PikPak Share Downloads
+### Added
+- PikPak share links: send `https://mypikpak.com/s/<share_id>[/...][?pwd=提取碼]` to the bot (url type `pikpak`, `_PIKPAK_RE` in `downloaders/url_parser.py`, `SUPPORTED_TEXT` adds 「PikPak 分享」); new `downloaders/pikpak_downloader.py` (`PikPakDownloader` `start_flow()` / `download()`, `ShareClient`, `PikPakError`, `share_id_of()` / `share_url()`); no PikPak account needed: the unofficial web-client API (captcha token, `/drive/v1/share`, `share/detail`, `share/file_info`) through aiohttp, no new dependency, may break if PikPak changes it
+- `start_flow()` walks the whole share (sub folders, `MAX_DEPTH` 8, `MAX_FILES` 5000) and shows the folder name, video / photo counts, total size, skipped non-media files and already downloaded count before the folder selector (+ 主演 / 系列, ♻️ 套用上一個); `download()` fetches every video / photo not downloaded yet, `PARALLEL` 3 at a time, keeps the share's folder structure under the chosen folder, `.part` + HTTP Range resume (`RETRIES` 3), progress every 5 s, summary with done / skipped / failed; sending the link again downloads only what is missing
+- Records: `file_unique_id` `pikpak_<file id>`, `file_id` `<share url>?file=<file id>` (source link = the share), 描述 = path inside the share; 下載紀錄 re-download of one file (`?file=`) and startup scan / `/rescan` accept pikpak links (`src/bot.py` `request_redownload_threadsafe`, `_find_undownloaded`); `packaging/telegram_bot.spec` hiddenimport `downloaders.pikpak_downloader`
+
 ## [3.14.1] - 2026-12-03 - Version In Web Menu
 ### Added
 - The web library's ☰ side bar (`frontend/src/components/AppMenu.jsx`) shows the release in small grey text under 登出: 「Telegram Auto Download v3.14.1」; the number comes from `import { version } from '../../package.json'` (`frontend/package.json`, kept in sync by `/update-release`; only that field is bundled), so it is the version of the built frontend
