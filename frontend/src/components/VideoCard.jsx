@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { dimensions, fmtBitrate, fmtDuration, fmtSize, MEDIA, releaseVideo, resolutionLabel, setDragItems } from '../api.js'
@@ -183,15 +183,31 @@ function Check({ on, className = '' }) {
   )
 }
 
-// the cover stays clean (only the select check in select mode); length, resolution and versions go
-// under the title
+// Shape of an item's cover as shown on screen (width / height): the recorded size, turned when the
+// orientation says the picture is shown the other way (phone videos stored landscape with a rotation tag);
+// 16:9 while there is no info yet. Kept between 1:2 and 2:1 so one very tall or wide picture can't
+// take over the column (beyond that the cover is cropped a little).
+export const ASPECT_MIN = 0.5
+export const ASPECT_MAX = 2
+const clampAspect = (a) => Math.min(ASPECT_MAX, Math.max(ASPECT_MIN, a))
+
+export function coverAspect(video) {
+  let w = video.width
+  let h = video.height
+  if (!w || !h) return 16 / 9
+  if ((video.orientation === 'portrait' && w > h) || (video.orientation === 'landscape' && h > w)) [w, h] = [h, w]
+  return clampAspect(w / h)
+}
+
+// Masonry card: the cover keeps its own shape (portrait videos are not cropped) and the information
+// sits on a translucent gradient over the bottom of the picture
 export default function VideoCard({ video, search, onMenu, selecting, selected, onSelect, dragIds }) {
   const photo = video.kind === 'photo'
-  const meta = [
-    photo ? dimensions(video.width, video.height) : video.duration != null && fmtDuration(video.duration),
-    !photo && resolutionLabel(video.width, video.height),
-    video.versions > 1 && `${video.versions} 個版本`,
-  ].filter(Boolean)
+  const [natural, setNatural] = useState(null) // the loaded cover's own shape
+  const recorded = coverAspect(video)
+  // a cover whose shape differs from the recorded size (a rotated video probed before 3.16.1) wins
+  const aspect = natural && Math.abs(natural / recorded - 1) > 0.08 ? natural : recorded
+  const length = photo ? dimensions(video.width, video.height) : video.duration != null && fmtDuration(video.duration)
   const preview = useHoverPreview(video)
   return (
     <Link
@@ -200,34 +216,96 @@ export default function VideoCard({ video, search, onMenu, selecting, selected, 
       aria-selected={selecting ? !!selected : undefined}
       {...itemProps(video, { onMenu, selecting, onSelect, dragIds })}
       {...preview.handlers}
-      className={`group block overflow-hidden rounded-xl bg-neutral-900 ring-1 transition ${
+      className={`group relative block overflow-hidden rounded-xl bg-neutral-900 ring-1 transition ${
         selected ? 'ring-2 ring-accent' : 'ring-white/5 hover:ring-accent/60'
       }`}
+      style={{ aspectRatio: aspect }}
     >
-      <div className="relative aspect-video bg-neutral-800">
-        {video.cover ? (
-          <img
-            src={video.cover}
-            alt=""
-            loading="lazy"
-            draggable={false}
-            className={`h-full w-full object-cover transition group-hover:scale-[1.03] ${selected ? 'opacity-80' : ''}`}
-          />
-        ) : (
-          <div className="flex h-full items-center justify-center px-3 text-center text-xs text-neutral-500" title={video.error || undefined}>
-            {placeholder(video)}
-          </div>
+      {video.cover ? (
+        <img
+          src={video.cover}
+          alt=""
+          loading="lazy"
+          draggable={false}
+          onLoad={(e) => {
+            const { naturalWidth: w, naturalHeight: h } = e.currentTarget
+            if (w && h) setNatural(clampAspect(w / h))
+          }}
+          className={`absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-[1.03] ${selected ? 'opacity-80' : ''}`}
+        />
+      ) : (
+        <div className="absolute inset-0 flex items-start justify-center bg-neutral-800 px-3 pt-[22%] text-center text-xs text-neutral-500" title={video.error || undefined}>
+          {placeholder(video)}
+        </div>
+      )}
+      {preview.on && <PreviewVideo id={video.id} expand />}
+      {(length || video.versions > 1) && (
+        <div className="pointer-events-none absolute right-1.5 top-1.5 flex gap-1 text-[11px] font-medium leading-5 text-white sm:right-2 sm:top-2">
+          {video.versions > 1 && <span className="rounded-md bg-black/55 px-1.5 backdrop-blur-sm">{video.versions} 個版本</span>}
+          {length && <span className="rounded-md bg-black/55 px-1.5 tabular-nums backdrop-blur-sm">{length}</span>}
+        </div>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-2.5 pb-2 pt-6 text-white sm:px-3 sm:pb-2.5 sm:pt-8">
+        <h3 className="line-clamp-2 text-[13px] font-medium leading-snug drop-shadow sm:text-sm" title={video.title}>{video.title}</h3>
+        {(video.series || video.actors.length > 0) && (
+          <p className="mt-0.5 truncate text-[11px] text-white/75 sm:text-xs">
+            {video.series && <span className="text-[#ff9a9d]">{video.series}</span>}
+            {video.series && video.actors.length > 0 && ' · '}
+            {video.actors.join('、')}
+          </p>
         )}
-        {preview.on && <PreviewVideo id={video.id} expand />}
-        {selecting && <Check on={selected} className="absolute left-2 top-2" />}
       </div>
-      <div className="space-y-1 p-3">
-        <h3 className="line-clamp-2 text-sm font-medium leading-snug" title={video.title}>{video.title}</h3>
-        {meta.length > 0 && <p className="truncate text-xs tabular-nums text-neutral-500">{meta.join(' · ')}</p>}
-        {video.series && <p className="truncate text-xs text-accent">{video.series}</p>}
-        {video.actors.length > 0 && <p className="truncate text-xs text-neutral-400">{video.actors.join('、')}</p>}
-      </div>
+      {selecting && <Check on={selected} className="absolute left-2 top-2" />}
     </Link>
+  )
+}
+
+// Masonry: each item goes to the column that is shortest so far (heights known from the cover shapes,
+// so the layout is ready on the first render and scroll restore works), which keeps the reading order
+// left to right, top to bottom. Columns follow the old grid: 2, sm 3, xl 4, 2xl 6.
+const COLUMN_QUERIES = [
+  ['(min-width: 1536px)', 6],
+  ['(min-width: 1280px)', 4],
+  ['(min-width: 640px)', 3],
+]
+
+function columnCount() {
+  for (const [query, n] of COLUMN_QUERIES) if (window.matchMedia(query).matches) return n
+  return 2
+}
+
+function useColumnCount() {
+  const [n, setN] = useState(columnCount)
+  useEffect(() => {
+    const lists = COLUMN_QUERIES.map(([q]) => window.matchMedia(q))
+    const update = () => setN(columnCount())
+    lists.forEach((l) => l.addEventListener('change', update))
+    return () => lists.forEach((l) => l.removeEventListener('change', update))
+  }, [])
+  return n
+}
+
+export function Masonry({ items, render, className = '' }) {
+  const n = useColumnCount()
+  const columns = useMemo(() => {
+    const cols = Array.from({ length: n }, () => [])
+    const heights = new Array(n).fill(0)
+    for (const item of items) {
+      let c = 0
+      for (let i = 1; i < n; i++) if (heights[i] < heights[c] - 1e-6) c = i
+      cols[c].push(item)
+      heights[c] += 1 / coverAspect(item) + 0.05 // + the gap, roughly, in column widths
+    }
+    return cols
+  }, [items, n])
+  return (
+    <div className={`flex items-start gap-2 sm:gap-3 lg:gap-4 ${className}`}>
+      {columns.map((col, i) => (
+        <div key={i} className="flex min-w-0 flex-1 flex-col gap-2 sm:gap-3 lg:gap-4">
+          {col.map(render)}
+        </div>
+      ))}
+    </div>
   )
 }
 

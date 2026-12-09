@@ -56,6 +56,12 @@ def _mtime(path: str) -> float:
         return 0.0
 
 
+def _old_info(entry: dict) -> bool:
+    """Video info probed before 3.16.1 has no rotation (the 直式 / 橫式 filter needs it): probe once more."""
+    info = entry['meta'].get('info')
+    return entry['kind'] == 'video' and bool(info) and 'rotation' not in info
+
+
 def _sidecars(video: str) -> list:
     """Hidden files that belong to a video and move / rename with it."""
     paths = [media.meta_path(video), media.shots_dir(video)]
@@ -191,7 +197,7 @@ class Library:
             return False
         if entry.get('error') and entry.get('error_mtime') == mtime:
             return False            # failed before for this exact file: don't retry every scan
-        return (not meta.get('info') or meta.get('info_mtime') != mtime or not meta.get('shots')
+        return (not meta.get('info') or meta.get('info_mtime') != mtime or _old_info(entry) or not meta.get('shots')
                 or meta.get('shots_mtime') != mtime or not meta.get('source_checked'))
 
     def queue_refresh(self, vid: str, force_shots: bool = False):
@@ -216,7 +222,7 @@ class Library:
                 if force_shots or not shots_ok or not info or meta.get('info_mtime') != mtime:
                     info, shots = media.process_image(path)
             else:
-                if not info or meta.get('info_mtime') != mtime:
+                if not info or meta.get('info_mtime') != mtime or 'rotation' not in info:
                     info = media.probe_info(path)
                 if force_shots or not shots_ok:
                     shots = media.make_screenshots(path, info.get('duration') or 0)
@@ -282,6 +288,7 @@ class Library:
             'duration': info.get('duration'),
             'width': info.get('width'),
             'height': info.get('height'),
+            'orientation': media.orientation(info),        # 直式 / 橫式 filter (rotation applied)
             'bit_rate': info.get('bit_rate'),
             'size': info.get('size') or self._size(entry['path']),
             'added': meta.get('added'),

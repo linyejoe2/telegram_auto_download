@@ -259,7 +259,35 @@ def probe_info(video: str) -> dict:
         'duration': duration,
         'size': size,
         'container': fmt.get('format_name'),
+        'rotation': _rotation(v),
     }
+
+
+def _rotation(stream: dict) -> int:
+    """Clockwise display rotation (0 / 90 / 180 / 270) of a video stream: phone videos are often stored
+    landscape with a rotation tag (display matrix, older files the `rotate` tag), so width / height alone
+    would call a portrait clip landscape."""
+    value = None
+    for side in stream.get('side_data_list') or []:
+        if 'rotation' in side:
+            value = side['rotation']
+            break
+    if value is None:
+        value = (stream.get('tags') or {}).get('rotate')
+    try:
+        return int(round(float(value or 0))) % 360
+    except (TypeError, ValueError):
+        return 0
+
+
+def orientation(info: Optional[dict]) -> str:
+    """'portrait' / 'landscape' / 'square' as shown on screen (rotation applied), '' when unknown."""
+    w, h = (info or {}).get('width') or 0, (info or {}).get('height') or 0
+    if not w or not h:
+        return ''
+    if (info.get('rotation') or 0) % 180 == 90:
+        w, h = h, w
+    return 'portrait' if h > w else 'landscape' if w > h else 'square'
 
 
 def direct_playable(video: str, info: Optional[dict]) -> bool:

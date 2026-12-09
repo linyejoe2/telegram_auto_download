@@ -1,5 +1,16 @@
 # ChangeLog
 
+## [3.16.2] - 2026-12-09 - Masonry Library Cards
+### Changed
+- Web library Library page card view is a masonry layout: `Masonry` in `frontend/src/components/VideoCard.jsx` puts each item in the shortest column (heights from the cover shapes, so it is ready on the first render and scroll restore still works; 2 / sm 3 / xl 4 / 2xl 6 columns); `VideoCard` keeps the cover's own shape (`coverAspect()`, 1:2..2:1, loaded cover wins when it differs by more than 8 %) so portrait videos are no longer cropped to 16:9
+- Card text sits on a translucent gradient over the bottom of the picture (title 2 lines, 系列 · 主演 one line); length (photo: W×H) and 「N 個版本」 are blurred pills at the top right; the text block under the cover and the resolution are gone (the list view keeps it); the 分類器 canvas is unchanged
+
+## [3.16.1] - 2026-12-04 - Portrait / Landscape Filter
+### Added
+- Web library Library page: 全部 / 橫式 / 直式 toggle on the filter row after 影片 / 圖片 / 全部 (`SHAPES` in `frontend/src/pages/Library.jsx`, URL `?shape=landscape|portrait`, counts toward 清除篩選; square items show under both, items without info yet under neither; not in the 分類器); summaries carry `orientation` (`store.py` `summary()` -> `media.orientation(info)`)
+### Changed
+- `library/media.py` `probe_info()` also returns `rotation` (`_rotation()`: ffprobe display matrix, else the `rotate` tag; 0/90/180/270) so phone videos stored landscape with a rotation tag count as portrait; existing videos are probed once more in the background after updating (`store._old_info()`, no screenshots regenerated; the first scan of a large library runs ffprobe once per video)
+
 ## [3.15.0] - 2026-12-03 - PikPak Share Downloads
 ### Added
 - PikPak share links: send `https://mypikpak.com/s/<share_id>[/...][?pwd=提取碼]` to the bot (url type `pikpak`, `_PIKPAK_RE` in `downloaders/url_parser.py`, `SUPPORTED_TEXT` adds 「PikPak 分享」); new `downloaders/pikpak_downloader.py` (`PikPakDownloader` `start_flow()` / `download()`, `ShareClient`, `PikPakError`, `share_id_of()` / `share_url()`); no PikPak account needed: the unofficial web-client API (captcha token, `/drive/v1/share`, `share/detail`, `share/file_info`) through aiohttp, no new dependency, may break if PikPak changes it

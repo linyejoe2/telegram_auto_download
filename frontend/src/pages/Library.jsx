@@ -1,13 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, baseName, KINDS, parentOf, qualityKey, readSession, rememberKind, saveList, storedKind, writeSession } from '../api.js'
-import VideoCard, { VideoRow } from '../components/VideoCard.jsx'
+import VideoCard, { Masonry, VideoRow } from '../components/VideoCard.jsx'
 import FolderTree from '../components/FolderTree.jsx'
 import AppMenu from '../components/AppMenu.jsx'
 import { BulkEditDialog, ContextMenu, DeepCompareDialog, MergeDialog, PromptDialog } from '../components/Dialogs.jsx'
 
+// 畫面方向 filter (?shape=): the server's `orientation` (rotation of phone videos applied);
+// square items show under both, items whose info isn't ready yet under neither
+const SHAPES = {
+  '': { label: '全部', title: '直式和橫式都顯示' },
+  landscape: { label: '橫式', title: '只顯示橫式（寬大於高）', icon: 'h-2.5 w-3.5' },
+  portrait: { label: '直式', title: '只顯示直式（高大於寬）', icon: 'h-3.5 w-2.5' },
+}
+
 const SORTS = {
-  added: { label: '最新加入', fn: (a, b) => (b.added || 0) - (a.added || 0) },
+  added:{ label: '最新加入', fn: (a, b) => (b.added || 0) - (a.added || 0) },
   title: { label: '標題', fn: (a, b) => a.title.localeCompare(b.title, 'zh-Hant') },
   duration: { label: '片長', fn: (a, b) => (b.duration || 0) - (a.duration || 0) },
   size: { label: '檔案大小', fn: (a, b) => (b.size || 0) - (a.size || 0) },
@@ -97,7 +105,8 @@ export default function Library({ guard, onLogout }) {
   const actor = params.get('actor') || ''
   const series = params.get('series') || ''
   const folder = params.get('folder') || ''
-  const sort = SORTS[params.get('sort')] ? params.get('sort') : 'added'
+  const shape = SHAPES[params.get('shape')] ? params.get('shape') : '' // 直式 / 橫式 ('' = 全部)
+  const sort =SORTS[params.get('sort')] ? params.get('sort') : 'added'
   const seed = params.get('seed') || '' // 隨機: fixes the order
   const kind = KINDS[params.get('kind')] ? params.get('kind') : storedKind() // 影片 / 圖片 / 全部
   const apiKind = kind === 'all' ? '' : kind
@@ -446,6 +455,7 @@ export default function Library({ guard, onLogout }) {
       .filter((v) => !actor || v.actors.includes(actor))
       .filter((v) => !series || v.series === series)
       .filter((v) => !folder || v.folder === folder || v.folder.startsWith(folder + '/'))
+      .filter((v) => !shape || v.orientation === shape || v.orientation === 'square')
       .filter(
         (v) =>
           !needle ||
@@ -467,7 +477,7 @@ export default function Library({ guard, onLogout }) {
       return items.sort((a, b) => key.get(a.id) - key.get(b.id))
     }
     return items.sort(SORTS[sort]?.fn || SORTS.added.fn)
-  }, [videos, q, actor, series, folder, sort, seed])
+  }, [videos, q, actor, series, folder, shape, sort, seed])
 
   // Scroll position per view (folder / filters / sort = the query string), kept for this tab: coming back
   // from a video or reloading puts the list where it was. Restored once, after the list has rendered;
@@ -635,7 +645,7 @@ export default function Library({ guard, onLogout }) {
     dragIds: selected.has(v.id) ? pickedIds : undefined,
   })
 
-  const filtered = q || actor || series || folder
+  const filtered = q || actor || series || folder || shape
   // folder counts of what is shown (影片 / 圖片 / both)
   const counted = useMemo(
     () => folders.map((f) => ({ ...f, videos: kind === 'photo' ? f.photos || 0 : kind === 'video' ? f.videos : f.videos + (f.photos || 0) })),
@@ -726,6 +736,20 @@ export default function Library({ guard, onLogout }) {
                 </button>
               ))}
             </div>
+            <div className="flex overflow-hidden rounded-lg ring-1 ring-white/10" role="group" aria-label="畫面方向">
+              {Object.entries(SHAPES).map(([k, s]) => (
+                <button
+                  key={k || 'any'}
+                  onClick={() => setParam('shape', k)}
+                  aria-pressed={shape === k}
+                  title={s.title}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-sm ${shape === k ? 'bg-accent/80 text-white' : 'bg-neutral-800 hover:bg-neutral-700'}`}
+                >
+                  {s.icon && <span aria-hidden="true" className={`inline-block rounded-[2px] border-[1.5px] border-current ${s.icon}`} />}
+                  {s.label}
+                </button>
+              ))}
+            </div>
             <button
               onClick={() => (selecting ? exitSelect() : setSelecting(true))}
               aria-pressed={selecting}
@@ -796,10 +820,8 @@ export default function Library({ guard, onLogout }) {
             {videos.length ? `沒有符合的${kind === 'all' ? '項目' : K.label}` : `下載資料夾中還沒有${kind === 'all' ? '影片或圖片' : K.label}`}
           </p>
         ) : view === 'grid' ? (
-          <div data-select-root className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
-            {shown.map((v) => (
-              <VideoCard key={v.id} {...itemProps(v)} />
-            ))}
+          <div data-select-root>
+            <Masonry items={shown} render={(v) => <VideoCard key={v.id} {...itemProps(v)} />} />
           </div>
         ) : (
           <div data-select-root>
