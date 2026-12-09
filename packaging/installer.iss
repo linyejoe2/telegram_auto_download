@@ -5,8 +5,8 @@ SourceDir=..
 ; Do not use the same AppId value in installers for other applications.
 AppId={{A5B3C2D1-E4F6-4A7B-8C9D-1E2F3A4B5C6D}}
 AppName=Telegram Auto Download Bot
-AppVersion=3.16.2
-AppVerName=Telegram Auto Download Bot v3.16.2
+AppVersion=3.16.3
+AppVerName=Telegram Auto Download Bot v3.16.3
 AppPublisher=Telegram Auto Download Bot
 AppPublisherURL=https://github.com/your-repo/telegram_auto_download
 AppSupportURL=https://github.com/your-repo/telegram_auto_download/issues
@@ -16,7 +16,7 @@ DisableProgramGroupPage=yes
 ; Remove the following line to run in administrative install mode (install for all users)
 PrivilegesRequired=lowest
 OutputDir=installer_output
-OutputBaseFilename=TelegramAutoDownload-Setup-v3.16.2
+OutputBaseFilename=TelegramAutoDownload-Setup-v3.16.3
 SetupIconFile=assets\icon.ico
 ; lzma2/fast: ~6s instead of ~90s for a slightly bigger installer (104 MB -> 132 MB)
 Compression=lzma2/fast
@@ -33,6 +33,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce; OnlyBelowVersion: 6.1; Check: not IsAdminInstallMode
 Name: "startmenu"; Description: "Create Start Menu entry"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "startup"; Description: "Start with Windows (hidden in the tray, can be changed later in the app)"; GroupDescription: "Startup:"
 
 [Files]
 Source: "dist\TelegramAutoDownload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -45,6 +46,13 @@ Source: "assets\*"; DestDir: "{app}\assets\"; Flags: ignoreversion recursesubdir
 Name: "{autoprograms}\Telegram Auto Download Bot"; Filename: "{app}\TelegramAutoDownload.exe"; Tasks: startmenu
 Name: "{autodesktop}\Telegram Auto Download Bot"; Filename: "{app}\TelegramAutoDownload.exe"; Tasks: desktopicon
 Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\Telegram Auto Download Bot"; Filename: "{app}\TelegramAutoDownload.exe"; Tasks: quicklaunchicon
+
+[Registry]
+; Start with Windows: the same value the app's "Start with Windows" checkbox writes (src/autostart.py)
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TelegramAutoDownload"; ValueData: """{app}\TelegramAutoDownload.exe"" --gui --startup"; Tasks: startup
+; uninstall removes it however it was turned on (ValueType none writes nothing)
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "TelegramAutoDownload"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "TelegramAutoDownload"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\TelegramAutoDownload.exe"; Description: "{cm:LaunchProgram,Telegram Auto Download Bot}"; Flags: nowait postinstall skipifsilent

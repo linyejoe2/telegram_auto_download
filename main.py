@@ -12,6 +12,11 @@ import argparse
 import io
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+# Started by Windows at sign-in (src/autostart.py): the working folder is System32, so switch to the app
+# folder before config loads .env (the Telethon session, assets and logs are relative to it too)
+if '--startup' in sys.argv[1:]:
+    os.chdir(os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, 'frozen', False)
+             else os.path.dirname(os.path.abspath(__file__)))
 # MAX_THREADS (default 16) must be in place before numpy / OpenCV load: their thread pools read it once
 from config.config import apply_thread_limit
 apply_thread_limit()
@@ -75,11 +80,11 @@ async def main():
         print(f"❌ Unexpected error: {e}")
         sys.exit(1)
 
-def run_gui():
-    """Run the GUI application."""
+def run_gui(start_hidden: bool = False):
+    """Run the GUI application (start_hidden: only the tray icon, used when Windows starts it)."""
     try:
         from src.ui import TelegramBotGUI
-        app = TelegramBotGUI()
+        app = TelegramBotGUI(start_hidden=start_hidden)
         app.run()
     except KeyboardInterrupt:
         print("\nGUI application stopped by user")
@@ -98,6 +103,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Telegram Auto Download Bot")
     parser.add_argument("--gui", action="store_true", help="Run in GUI mode")
     parser.add_argument("--cli", action="store_true", help="Run in CLI mode (default)")
+    parser.add_argument("--startup", action="store_true",
+                        help="Started by Windows at sign-in: GUI hidden in the tray (Start with Windows)")
     
     args = parser.parse_args()
     
@@ -105,7 +112,7 @@ if __name__ == "__main__":
     
     # Default to GUI if no arguments provided and we're in a Windows environment
     # or if explicitly requested
-    if args.gui or (not args.cli and not sys.argv[1:] and os.name == 'nt'):
-        run_gui()
+    if args.gui or args.startup or (not args.cli and not sys.argv[1:] and os.name == 'nt'):
+        run_gui(start_hidden=args.startup)
     else:
         asyncio.run(main())

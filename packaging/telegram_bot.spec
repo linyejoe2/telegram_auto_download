@@ -125,6 +125,7 @@ hiddenimports = [
     'library.people',
     'src.video_loader',
     'src.diagnostics',
+    'src.autostart',
     'downloaders.post_text',
     'downloaders.avple_downloader',
     'downloaders.pikpak_downloader',

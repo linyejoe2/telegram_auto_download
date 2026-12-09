@@ -1,5 +1,10 @@
 # ChangeLog
 
+## [3.16.3] - 2026-12-09 - Start With Windows
+### Added
+- Start with Windows: new `src/autostart.py` (current user's Run key `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TelegramAutoDownload`, no admin rights; `enable()` / `disable()` / `is_enabled()` honour a Task Manager "Disable", `refresh()` points the installed app's entry at its moved / reinstalled copy); GUI Configuration > Bot Control "Start with Windows" checkbox (`src/ui.py` `toggle_windows_start()`); installer task "Start with Windows" (checked by default, `packaging/installer.iss`, removed on uninstall); `packaging/telegram_bot.spec` hiddenimport `src.autostart`
+- `main.py --startup` (what the Run entry launches, implies GUI): switches to the app folder first (Windows starts Run entries in System32) and starts hidden in the tray (`TelegramBotGUI(start_hidden=True)`, minimized when there is no tray icon); the bot and web library auto-start as usual
+
 ## [3.16.2] - 2026-12-09 - Masonry Library Cards
 ### Changed
 - Web library Library page card view is a masonry layout: `Masonry` in `frontend/src/components/VideoCard.jsx` puts each item in the shortest column (heights from the cover shapes, so it is ready on the first render and scroll restore still works; 2 / sm 3 / xl 4 / 2xl 6 columns); `VideoCard` keeps the cover's own shape (`coverAspect()`, 1:2..2:1, loaded cover wins when it differs by more than 8 %) so portrait videos are no longer cropped to 16:9

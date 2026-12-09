@@ -21,12 +21,17 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from .bot import log_queue, TelegramMediaBot
 import config.config as bot_config
 from .records import DownloadRecords
+from . import autostart
 from config.config import validate_config, get_web_settings, get_ai_settings
 
 class TelegramBotGUI:
-    def __init__(self):
-        self.version = "v3.16.2"
+    def __init__(self, start_hidden: bool = False):
+        # started by Windows at sign-in (main.py --startup): only the tray icon at first
+        self.start_hidden = start_hidden
+        self.version = "v3.16.3"
         self.root = tk.Tk()
+        if start_hidden:
+            self.root.withdraw()  # no window flashing up while the app is set up
         self.root.title("Telegram Auto Download Bot " + self.version)
         self.root.geometry("800x680")
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
@@ -140,6 +145,18 @@ class TelegramBotGUI:
 
         # Auto-start checkbox
         ttk.Checkbutton(button_frame, text="Auto-start on launch", variable=self.auto_start_var).pack(side=tk.LEFT, padx=20)
+
+        # Start with Windows (src/autostart.py): the current user's Run key, read from the registry so it
+        # also shows a change made by the installer or in Task Manager
+        self.windows_start_var = tk.BooleanVar(value=False)
+        if autostart.supported():
+            try:
+                autostart.refresh()  # installed app moved / reinstalled elsewhere: point the entry here
+                self.windows_start_var.set(autostart.is_enabled())
+            except OSError as e:
+                logging.warning(f"Could not read the Start with Windows setting: {e}")
+            ttk.Checkbutton(button_frame, text="Start with Windows", variable=self.windows_start_var,
+                            command=self.toggle_windows_start).pack(side=tk.LEFT)
         
         # Downloads path configuration
         path_frame = ttk.LabelFrame(parent, text="Download Path Configuration", padding="10")
@@ -798,6 +815,21 @@ class TelegramBotGUI:
         for index, (_, iid) in enumerate(data):
             self.downloads_tree.move(iid, '', index)
 
+    def toggle_windows_start(self):
+        """Add / remove the app from the programs Windows starts at sign-in (hidden in the tray, the
+        bot and the web library then start as on a normal launch)."""
+        on = self.windows_start_var.get()
+        try:
+            if on:
+                autostart.enable()
+                logging.info("Start with Windows: on (starts hidden in the tray at sign-in)")
+            else:
+                autostart.disable()
+                logging.info("Start with Windows: off")
+        except OSError as e:
+            self.windows_start_var.set(not on)
+            messagebox.showerror("Error", f"Could not change Start with Windows: {e}")
+
     def auto_start_bot(self):
         """Auto-start bot if configuration is valid and auto-start is enabled"""
         if not self.auto_start_var.get():
@@ -1312,6 +1344,13 @@ class TelegramBotGUI:
                 tray_thread = threading.Thread(target=self.run_tray_in_thread, daemon=True)
                 tray_thread.start()
             
+            # Started by Windows at sign-in: stay in the tray (minimized to the taskbar without one)
+            if self.start_hidden:
+                if self.tray_icon:
+                    self.is_minimized_to_tray = True
+                else:
+                    self.root.iconify()
+
             # Start main GUI loop
             self.root.mainloop()
             

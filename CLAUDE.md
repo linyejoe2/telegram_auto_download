@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Telegram bot (v3.16.2) that automatically downloads media files from forwarded messages and their replies to the server for backup purposes. Features a professional GUI application with Windows installer, per-file download records (hidden sidecars, no database, v3.3.0) for download history and duplicate prevention, inline-keyboard folder navigation with path history, and uses both Telegram Bot API (python-telegram-bot) and Telegram Client API (Telethon) for comprehensive functionality.
+This is a Telegram bot (v3.16.3) that automatically downloads media files from forwarded messages and their replies to the server for backup purposes. Features a professional GUI application with Windows installer, per-file download records (hidden sidecars, no database, v3.3.0) for download history and duplicate prevention, inline-keyboard folder navigation with path history, and uses both Telegram Bot API (python-telegram-bot) and Telegram Client API (Telethon) for comprehensive functionality.
 
 ## Development Commands
 
@@ -19,6 +19,9 @@ python main.py --cli
 
 # GUI Mode (explicit)
 python main.py --gui
+
+# Start hidden in the tray (what "Start with Windows" launches, v3.16.3; implies GUI, switches to the app folder first)
+python main.py --gui --startup
 ```
 
 ### Building Windows Installer
@@ -56,6 +59,7 @@ Use the `/update-release <version> <changes>` command (`.claude/commands/update-
 - **src/ui.py**: Main GUI application with tkinter interface and system tray integration (v1.0.0, migrated to src/ in v1.3.0); has a "Web Library" tab to start/stop the web video library and set its port, access, startup and password (v3.0.0); Configuration tab "Downloads" section (v3.12.0): "Parallel downloads" Spinbox (1..`MAX_PARALLEL_DOWNLOADS`) + Save (`save_parallel_downloads()` validates, writes `PARALLEL_DOWNLOADS` to `.env` + `os.environ`, no restart); Database tab has a "Clean Empty Files" button (`clean_empty_files()`: background scan via `DownloadRecords.empty_unsourced_files()`, shows count + first 15 paths, Yes/No confirm, background delete, reports deleted/failed, refreshes the list; v3.3.2); "Diagnostics" tab (`setup_diagnostics_tab()`, v3.6.1): live table (every 2 s only while the tab is open, Live checkbox) of CPU per app thread / child process + summary line (% of one core and of the whole machine) + status lines per component (`_diagnostic_state()`: bot / web library / AI 辨識 / people database; v3.6.2: the web library line also shows how long the last folder scan took (`Library.last_scan_seconds`) and lists the files still being written (`deferred_paths`)), thread names (v3.6.2: the asyncio default executors are named, `bot-worker` for the bot loop in `run_bot()` via `loop.set_default_executor(ThreadPoolExecutor(thread_name_prefix='bot-worker'))`, `web-library-worker` for the web library loop in `LibraryServer.start_in_thread()`; both used to be `asyncio_N` and could not be told apart), `refresh_diagnostics()`, "Profile 10 s" (`run_profile()`, background thread) and "Dump Thread Stacks" (`dump_stacks()`), reports saved as `cpu_profile_<time>.txt` / `thread_stacks_<time>.txt` in `config.LOGS_DIR` and shown by `_show_report()` with Copy
 - **src/diagnostics.py** (v3.6.1): `CpuMonitor.sample()` (Windows Toolhelp32 thread / process snapshots + GetThreadTimes / GetProcessTimes via ctypes, no new dependency; kernel32 is loaded with `ctypes.PyDLL` on 64-bit so the calls keep the GIL, with `WinDLL` a busy Python thread made one sample take seconds; rows sorted by CPU, named Python threads / processes before native threads), `python_threads()`, `profile(seconds, hz, state)` (samples every Python thread's stack, 3 most common stacks per thread), `dump_stacks()`; live CPU is Windows only, the profile works everywhere
 - **src/chromium_helper.py**: Chromium check/install for screenshots (`check_chromium()`, `install_chromium()` via Playwright's bundled node driver, `ensure_browsers_path()` pins `PLAYWRIGHT_BROWSERS_PATH` to `%LOCALAPPDATA%\ms-playwright` on Windows, v2.5.0)
+- **src/autostart.py** (v3.16.3): Start with Windows through the current user's Run key (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TelegramAutoDownload`, no admin rights). `command()` = `"<exe>" --gui --startup` (installed app) or `"<pythonw.exe>" "<main.py>" --gui --startup` (source); `enable()` (also clears a Task Manager "Disable" in `...\Explorer\StartupApproved\Run`), `disable()`, `is_enabled()` (registered and not switched off: StartupApproved first byte odd = off), `registered_command()`, `turned_off_in_task_manager()`, `refresh()` (installed app only: re-points an existing entry at this copy after a move / reinstall; running from source never takes over the installed app's entry), `supported()` (Windows only). `main.py --startup`: before config loads `.env` it switches the working folder to the app folder (Windows starts Run entries in System32), implies GUI, `run_gui(start_hidden=True)` -> `TelegramBotGUI(start_hidden=True)` withdraws the window right after creation and keeps it in the tray (minimized when there is no tray icon); bot / web library auto-start as normal. `src/ui.py` Configuration tab > Bot Control "Start with Windows" checkbox next to "Auto-start on launch" (state read from the registry after `autostart.refresh()`, `toggle_windows_start()` enables / disables, error dialog + checkbox reverted on failure). `packaging/installer.iss`: task "Start with Windows" (checked by default) (group "Startup:") writes the same Run value, uninstall removes the Run and StartupApproved values
 - **src/auth_helper.py**: GUI and console authentication helper for Telethon client (v1.0.0)
 
 ### Core Bot Components
@@ -88,7 +92,7 @@ Use the `/update-release <version> <changes>` command (`.claude/commands/update-
 ### Windows Installer Components
 - **package_windows.bat**: Complete build automation script (v1.0.0); v3.13.2: step 4 runs `pip install --upgrade yt-dlp gallery-dl pyinstaller` on every build (the reused build_env kept an old gallery-dl that could not read X)
 - **packaging/telegram_bot.spec**: PyInstaller configuration for executable creation (v1.0.0); v3.5.0: hiddenimport `library.recognize` and (v3.6.0) `library.people`, (v3.6.1) `src.diagnostics`, (v3.10.0) `downloaders.post_text`, (v3.11.0) `downloaders.avple_downloader`, (v3.15.0) `downloaders.pikpak_downloader`, and `library/models` (face models, not in git) is added to `datas` only when it holds `.onnx` files; v3.11.0: `collect_submodules('curl_cffi')` + `_cffi_backend` hiddenimports, `collect_data_files` / `collect_dynamic_libs('curl_cffi')` (a `binaries` list is passed to Analysis; the libcurl-impersonate DLL is bundled) and `'cffi'` in excludes: the cffi package installed with curl_cffi is reached only through optional `import cffi` in scipy / pywin32-ctypes, analysing it pulled setuptools -> distutils (excluded) and failed the build with 'Target module "distutils" already imported as ExcludedModule'; curl_cffi only needs `_cffi_backend`
-- **packaging/installer.iss**: Inno Setup installer configuration (v1.0.0); `SourceDir=..`, so its paths (dist, assets, installer_output) are from the project root
+- **packaging/installer.iss**: Inno Setup installer configuration (v1.0.0); `SourceDir=..`, so its paths (dist, assets, installer_output) are from the project root; v3.16.3: task "Start with Windows" (checked by default) writing the `TelegramAutoDownload` Run value (`--gui --startup`), removed with the StartupApproved value on uninstall
 - **packaging/create_version_info.py**: Version information generator for Windows executable (v1.0.0), writes `version_info.txt` to the project root
 - **packaging/create_icon.py**: Application icon generator (v1.0.0), writes `assets/icon.ico` to the project root (spec, installer and GUI tray)
 - **packaging/app.manifest**: Windows manifest of the exe; **packaging/fix_windows_security.bat**: optional Windows Defender exclusions, copied next to the installed exe
@@ -273,6 +277,7 @@ telegram_auto_download/
 │   ├── folder_navigator.py     # Interactive folder navigation system (260 lines)
 │   ├── chat_scanner.py         # /chats: chat list, photo/video scan, chat_jobs.json (v3.4.0)
 │   ├── download_tags.py        # 主演 / 系列 typed before a download: parse(), describe(), contextvar use()/current() (v3.9.0)
+│   ├── autostart.py            # Start with Windows: HKCU Run key, Task Manager state, --startup command (v3.16.3)
 │   ├── auth_helper.py          # GUI/console authentication helper (197 lines, v1.0.0)
 │   ├── file_viewer.py          # /files chat file viewer (owner only, v2.7.0; folder video preview v2.7.1)
 │   ├── chromium_helper.py      # Chromium check/install for screenshots (v2.5.0)
@@ -312,8 +317,8 @@ telegram_auto_download/
 ├── main.py                     # Unified application entry point (CLI/GUI)
 ├── package_windows.bat         # Windows installer build script (v1.0.0)
 ├── packaging/                  # Build inputs, run by package_windows.bat from the project root
-│   ├── telegram_bot.spec       # PyInstaller configuration (v1.0.0; v3.5.0 bundles library/models when present; v3.6.0 hiddenimport library.people; v3.6.1 hiddenimport src.diagnostics; v3.10.0 hiddenimport downloaders.post_text; v3.11.0 hiddenimport downloaders.avple_downloader + curl_cffi bundle, cffi excluded; v3.15.0 hiddenimport downloaders.pikpak_downloader)
-│   ├── installer.iss           # Inno Setup installer configuration (v1.0.0; SourceDir=.. = project root)
+│   ├── telegram_bot.spec       # PyInstaller configuration (v1.0.0; v3.5.0 bundles library/models when present; v3.6.0 hiddenimport library.people; v3.6.1 hiddenimport src.diagnostics; v3.10.0 hiddenimport downloaders.post_text; v3.11.0 hiddenimport downloaders.avple_downloader + curl_cffi bundle, cffi excluded; v3.15.0 hiddenimport downloaders.pikpak_downloader; v3.16.3 hiddenimport src.autostart)
+│   ├── installer.iss           # Inno Setup installer configuration (v1.0.0; SourceDir=.. = project root; v3.16.3 "Start with Windows" task)
 │   ├── app.manifest            # Windows manifest of the exe
 │   ├── create_version_info.py  # Version info generator (v1.0.0) -> version_info.txt in the root
 │   ├── create_icon.py          # Application icon generator (v1.0.0) -> assets/icon.ico in the root
