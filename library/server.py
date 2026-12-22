@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from typing import Callable, Optional
 
 from aiohttp import web
@@ -83,7 +84,10 @@ class LibraryServer:
     def __init__(self, base_path: Callable[[], str], password_hash: str, secret: str,
                  port: int = 8765, host: str = '0.0.0.0', similarity_threshold: Optional[float] = None,
                  on_grouped: Optional[Callable[[str], None]] = None,
-                 on_redownload: Optional[Callable[[dict], Optional[str]]] = None):
+                 on_redownload: Optional[Callable[[dict], Optional[str]]] = None,
+                 bot_status: Optional[Callable[[], dict]] = None,
+                 on_restart_bot: Optional[Callable[[], Optional[str]]] = None,
+                 on_restart_app: Optional[Callable[[], Optional[str]]] = None):
         if not password_hash:
             raise ValueError('尚未設定網頁影片庫密碼')
         self.library = Library(base_path)
@@ -100,6 +104,12 @@ class LibraryServer:
         self.recognizer.people = self.people            # AI 辨識 reuses the database's 主演 faces
         # download a deleted file again through the running bot: returns an error text or None
         self.on_redownload = on_redownload
+        # 設定 > 服務 (Windows app only; None from the command line): bot state {state, since, error},
+        # restart the bot, quit and start the whole app again; the restarts return an error text or None
+        self.bot_status = bot_status
+        self.on_restart_bot = on_restart_bot
+        self.on_restart_app = on_restart_app
+        self.started_at = time.time()
         self.sessions = Sessions(secret, password_hash)
         self.password_hash = password_hash
         self.port, self.host = port, host
@@ -153,6 +163,9 @@ class LibraryServer:
         r.add_post(PREFIX + '/api/people/{pid}/remove', self.people_remove)
         r.add_post(PREFIX + '/api/people/{pid}/cover', self.people_cover)
         r.add_post(PREFIX + '/api/rescan', self.rescan)
+        r.add_get(PREFIX + '/api/system', self.system)
+        r.add_post(PREFIX + '/api/system/restart-bot', self.restart_bot)
+        r.add_post(PREFIX + '/api/system/restart-app', self.restart_app)
         r.add_get(PREFIX + '/api/history', self.history)
         r.add_post(PREFIX + '/api/history/redownload', self.redownload)
         r.add_get(PREFIX + '/media/{id}/file', self.media_file)
@@ -222,6 +235,38 @@ class LibraryServer:
     async def status(self, request: web.Request):
         return web.json_response({'videos': len(self.library.entries), 'processing': self.library.processing,
                                   'last_scan': self.library.last_scan})
+
+    # ── 設定 > 服務 ──
+
+    async def system(self, request: web.Request):
+        """Bot state and what can be restarted from here; `pid` / `started` change when the app restarts."""
+        bot = None
+        if self.bot_status:
+            try:
+                bot = self.bot_status()
+            except Exception as e:
+                bot = {'state': 'unknown', 'error': str(e)}
+        return web.json_response({'bot': bot, 'restart_bot': self.on_restart_bot is not None,
+                                  'restart_app': self.on_restart_app is not None,
+                                  'pid': os.getpid(), 'started': self.started_at})
+
+    async def restart_bot(self, request: web.Request):
+        if self.on_restart_bot is None:
+            return web.json_response({'error': '只有在 Windows 程式裡執行時才能從網頁重新啟動 Bot'}, status=503)
+        error = await asyncio.get_running_loop().run_in_executor(None, self.on_restart_bot)
+        if error:
+            return web.json_response({'error': error}, status=409)
+        logger.info("影片庫：重新啟動 Telegram Bot")
+        return web.json_response({'ok': True}, status=202)
+
+    async def restart_app(self, request: web.Request):
+        if self.on_restart_app is None:
+            return web.json_response({'error': '只有在 Windows 程式裡執行時才能從網頁重新啟動程式'}, status=503)
+        error = await asyncio.get_running_loop().run_in_executor(None, self.on_restart_app)
+        if error:
+            return web.json_response({'error': error}, status=409)
+        logger.info("影片庫：重新啟動整個程式")
+        return web.json_response({'ok': True, 'pid': os.getpid()}, status=202)
 
     async def list_videos(self, request: web.Request):
         kind = request.query.get('kind', '')

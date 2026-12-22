@@ -19,7 +19,7 @@ set "FRESH=0"
 if /i "%~1"=="fresh" set "FRESH=1"
 
 REM ===== Version constant =====
-set "APP_VERSION=3.16.3"
+set "APP_VERSION=3.17.0"
 REM ============================
 
 set "EXE_PATH=dist\TelegramAutoDownload\TelegramAutoDownload.exe"

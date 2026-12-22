@@ -1,5 +1,13 @@
 # ChangeLog
 
+## [3.17.0] - 2026-12-21 - Restart From The Web, Bot Startup Retry
+### Added
+- Web library 設定 page `Service` section (`frontend/src/pages/Settings.jsx`): Telegram Bot state (執行中 / 已停止 / 重新啟動中, how long, 原因), polled every 3 s, with 「🔄 重新啟動 Bot」 and 「⟳ 重新啟動整個程式」 (confirm first; the app restart waits for the new `pid` from `/api/system`, 120 s limit); the ☰ menu (`AppMenu.jsx`) shows the bot status above 登出; `api.js` `BOT_STATES`, `system()`, `restartBot()`, `restartApp()`
+- `library/server.py`: `GET /library/api/system`, `POST /library/api/system/restart-bot` and `/restart-app` (202 / 409 / 503 when started with `--cli`), `LibraryServer(bot_status, on_restart_bot, on_restart_app)`; `src/ui.py` `web_bot_status()` / `web_restart_bot()` / `web_restart_app()` (+ quiet `start_bot` / `restart_bot`); `src/autostart.py` `launch_args()` / `relaunch(hidden)` and `main.py --after-pid PID` (the new copy waits for the old one to exit so the port and Telethon session are free)
+### Fixed
+- The bot looked alive after dying: `bot.run()` now stores `last_error`, `run_bot()` treats a normal return as stopped (status Stopped, reason shown on the web) and the idle loop raises 「Telegram 輪詢已停止」 when polling stops by itself
+- The bot died at startup when the network was not ready (`httpx.ConnectError: getaddrinfo failed` right after Windows start): `TelegramMediaBot._initialize_bot_api()` retries `app.initialize()` on `NetworkError` after 5, 10, 20, 40, 60… s (a wrong token is not retried); `start_polling(bootstrap_retries=5)`
+
 ## [3.16.3] - 2026-12-09 - Start With Windows
 ### Added
 - Start with Windows: new `src/autostart.py` (current user's Run key `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TelegramAutoDownload`, no admin rights; `enable()` / `disable()` / `is_enabled()` honour a Task Manager "Disable", `refresh()` points the installed app's entry at its moved / reinstalled copy); GUI Configuration > Bot Control "Start with Windows" checkbox (`src/ui.py` `toggle_windows_start()`); installer task "Start with Windows" (checked by default, `packaging/installer.iss`, removed on uninstall); `packaging/telegram_bot.spec` hiddenimport `src.autostart`

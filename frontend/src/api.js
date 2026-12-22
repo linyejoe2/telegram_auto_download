@@ -31,6 +31,14 @@ async function request(method, url, body) {
   return data
 }
 
+// Telegram Bot state from /api/system (src/ui.py web_bot_status)
+export const BOT_STATES = {
+  running: { label: '執行中', dot: 'bg-emerald-400', text: 'text-emerald-400' },
+  restarting: { label: '重新啟動中', dot: 'bg-amber-400 animate-pulse', text: 'text-amber-400' },
+  stopped: { label: '已停止', dot: 'bg-red-500', text: 'text-red-400' },
+  unknown: { label: '不明', dot: 'bg-neutral-500', text: 'text-neutral-400' },
+}
+
 export const api = {
   session: () => request('GET', `${API}/session`),
   login: (password) => request('POST', `${API}/login`, { password }),
@@ -52,6 +60,10 @@ export const api = {
   move: (videos, folders, dest) => request('POST', `${API}/move`, { videos, folders, dest }),
   ungroup: (id) => request('POST', `${API}/videos/${id}/ungroup`),
   redownloadVideo: (id) => request('POST', `${API}/videos/${id}/redownload`),
+  // 設定 > 服務: bot state, restart the bot / the whole Windows app (library/server.py /api/system)
+  system: () => request('GET', `${API}/system`),
+  restartBot: () => request('POST', `${API}/system/restart-bot`),
+  restartApp: () => request('POST', `${API}/system/restart-app`),
   // multi-select: { add_actors, remove_actors, series? } ('' clears 系列, leave it out to keep it)
   renameSeries: (old, name) => request('POST', `${API}/series/rename`, { old, new: name }),
   batchUpdate: (ids, changes) => request('POST', `${API}/batch/update`, { ids, ...changes }),

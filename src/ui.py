@@ -28,7 +28,7 @@ class TelegramBotGUI:
     def __init__(self, start_hidden: bool = False):
         # started by Windows at sign-in (main.py --startup): only the tray icon at first
         self.start_hidden = start_hidden
-        self.version = "v3.16.3"
+        self.version = "v3.17.0"
         self.root = tk.Tk()
         if start_hidden:
             self.root.withdraw()  # no window flashing up while the app is set up
@@ -55,6 +55,12 @@ class TelegramBotGUI:
         self.bot_loop = None
         self.bot_task = None
         self.log_queue = queue.Queue()
+        # shown on the web library's 設定 page (web_bot_status)
+        self.bot_started_at = None
+        self.bot_stopped_at = None
+        self.bot_error = ''
+        self.bot_restarting = False
+        self.app_restarting = False
         
         # Auto-start preference
         self.auto_start_var = tk.BooleanVar(value=True)
@@ -455,7 +461,8 @@ class TelegramBotGUI:
                 lambda: os.getenv('DOWNLOADS_PATH') or bot_config.DOWNLOADS_DIR,
                 settings['password_hash'], settings['secret'], port=settings['port'], host=settings['host'],
                 similarity_threshold=settings['similarity'], on_grouped=self._notify_owner,
-                on_redownload=self._redownload)
+                on_redownload=self._redownload, bot_status=self.web_bot_status,
+                on_restart_bot=self.web_restart_bot, on_restart_app=self.web_restart_app)
             server.start_in_thread()
         except Exception as e:
             logging.error(f"Web library failed to start: {e}")
@@ -1021,11 +1028,12 @@ class TelegramBotGUI:
             messagebox.showerror("Error", f"Failed to save bot configuration: {str(e)}")
             logging.error(f"Failed to save bot configuration: {e}")
 
-    def start_bot(self):
-        """Start the Telegram bot"""
+    def start_bot(self, quiet=False):
+        """Start the Telegram bot (quiet: started from the web library, no dialogs on this PC)"""
         try:
             if self.bot_running:
-                messagebox.showwarning("Warning", "Bot is already running!")
+                if not quiet:
+                    messagebox.showwarning("Warning", "Bot is already running!")
                 return
 
             # Reload .env so credentials saved since launch are used
@@ -1039,6 +1047,8 @@ class TelegramBotGUI:
 
             # Update UI
             self.bot_running = True
+            self.bot_started_at = time.time()
+            self.bot_error = ''
             self.status_label.config(text="Running", foreground="green")
             self.start_button.config(state=tk.DISABLED)
             self.stop_button.config(state=tk.NORMAL)
@@ -1047,7 +1057,10 @@ class TelegramBotGUI:
             logging.info("Bot started successfully")
 
         except Exception as e:
-            messagebox.showerror("Error", f"Failed to start bot: {str(e)}")
+            self.bot_error = f"Failed to start: {e}"
+            self.bot_stopped_at = time.time()
+            if not quiet:
+                messagebox.showerror("Error", f"Failed to start bot: {str(e)}")
             logging.error(f"Failed to start bot: {e}")
 
     def _cancel_bot(self, join_timeout=20):
@@ -1076,6 +1089,7 @@ class TelegramBotGUI:
             self._cancel_bot()
 
             def done():
+                self.bot_stopped_at = time.time()
                 self.status_label.config(text="Stopped", foreground="red")
                 self.start_button.config(state=tk.NORMAL)
                 self.restart_button.config(state=tk.NORMAL)
@@ -1087,12 +1101,68 @@ class TelegramBotGUI:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def restart_bot(self):
+    def restart_bot(self, quiet=False):
         """Stop the bot (if running) and start it again with the current configuration"""
+        def again():
+            self.bot_restarting = False
+            self.start_bot(quiet=quiet)
+
         if self.bot_running:
-            self.stop_bot(on_stopped=self.start_bot)
+            self.bot_restarting = True
+            self.stop_bot(on_stopped=again)
         else:
-            self.start_bot()
+            again()
+
+    # ── web library: 設定 > 服務 (library/server.py /api/system) ──
+
+    def web_bot_status(self):
+        """Bot state for the web library (called from its thread)."""
+        if self.bot_restarting:
+            state = 'restarting'
+        elif self.bot_running:
+            state = 'running'
+        else:
+            state = 'stopped'
+        since = self.bot_started_at if state == 'running' else self.bot_stopped_at
+        return {'state': state, 'since': since, 'error': self.bot_error}
+
+    def web_restart_bot(self):
+        """Restart the bot from the web library; returns an error text or None."""
+        if self.bot_restarting:
+            return 'Bot 正在重新啟動'
+        try:
+            load_dotenv(override=True)
+            importlib.reload(bot_config)
+            validate_config()
+        except Exception as e:
+            return f'設定不完整，請在 Windows 程式檢查：{e}'
+        self.bot_restarting = True  # at once, so the page's next status poll doesn't say stopped
+        logging.info("Web library: restarting the bot")
+        self.root.after(0, lambda: self.restart_bot(quiet=True))
+        return None
+
+    def web_restart_app(self):
+        """Quit this app and start it again (from the web library); returns an error text or None.
+        The new copy waits until this process has exited (main.py --after-pid)."""
+        if self.app_restarting:
+            return '程式正在重新啟動'
+        try:
+            autostart.relaunch(hidden=self.is_minimized_to_tray)  # back the way it was: tray or window
+        except OSError as e:
+            return f'無法啟動新的程式：{e}'
+        self.app_restarting = True
+        logging.info("Web library: restarting the app")
+        # a moment for the web request to be answered first
+        self.root.after(1000, self._quit_for_restart)
+        return None
+
+    def _quit_for_restart(self):
+        # if something hangs while stopping, end the process anyway: the new copy is waiting for it
+        threading.Thread(target=lambda: (time.sleep(30), os._exit(0)), daemon=True,
+                         name='restart-watchdog').start()
+        self.quit_application()
+        logging.shutdown()
+        os._exit(0)
 
     def run_bot(self):
         """Run the bot in a separate thread on its own cancellable event loop"""
@@ -1110,10 +1180,17 @@ class TelegramBotGUI:
             self.bot = bot
             self.bot_task = loop.create_task(bot.run())
             loop.run_until_complete(self.bot_task)
+            # bot.run() returns by itself when it fails (it logs the error): it is not running any
+            # more, so don't keep showing Running
+            if self.bot_running:
+                self.bot_error = getattr(bot, 'last_error', '') or 'The bot stopped by itself'
+                logging.warning(f"Bot stopped: {self.bot_error}")
+                self.root.after(0, self.stop_bot)
         except asyncio.CancelledError:
             pass  # stopped from the GUI
         except Exception as e:
             logging.error(f"Bot error: {e}")
+            self.bot_error = str(e)
             if self.bot_running:
                 self.root.after(0, self.stop_bot)
         finally:

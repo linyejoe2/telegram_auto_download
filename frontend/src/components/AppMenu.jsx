@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { api } from '../api.js'
+import { api, BOT_STATES } from '../api.js'
 // the release number, kept in sync with the app by /update-release (only `version` is bundled)
 import { version } from '../../package.json'
 
@@ -15,13 +15,23 @@ const PAGES = [
   { path: '/classify', icon: '🗂', label: '分類器', hint: '把未分類的項目拖進系列、系列改名' },
   { path: '/people', icon: '👥', label: '人物', hint: '人臉資料庫：命名、合併，新影片自動加主演' },
   { path: '/recognition', icon: '🤖', label: 'AI 辨識', hint: '辨識主演 / 系列的進度與結果' },
-  { path: '/settings', icon: '⚙', label: '設定', hint: '預設播放畫質、全螢幕' },
+  { path: '/settings', icon: '⚙', label: '設定', hint: '預設播放畫質、全螢幕、重新啟動 Bot / 程式' },
 ]
 
 export default function AppMenu({ onLogout }) {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  const [bot, setBot] = useState(null) // Telegram Bot state, read when the menu opens
+
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    api.system().then((s) => alive && setBot(s.bot)).catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -93,6 +103,19 @@ export default function AppMenu({ onLogout }) {
               })}
             </div>
             <div className="border-t border-white/10 px-2 pt-2">
+              {bot && (
+                <button
+                  onClick={() => go('/settings')}
+                  title="到設定重新啟動 Bot 或整個程式"
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-neutral-300 hover:bg-white/5"
+                >
+                  <span className="flex w-6 justify-center">
+                    <span className={`h-2.5 w-2.5 rounded-full ${(BOT_STATES[bot.state] || BOT_STATES.unknown).dot}`} />
+                  </span>
+                  <span className="min-w-0 flex-1">Telegram Bot {(BOT_STATES[bot.state] || BOT_STATES.unknown).label}</span>
+                  {bot.state === 'stopped' && <span className="text-xs text-accent">重新啟動 →</span>}
+                </button>
+              )}
               <button onClick={logout} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-neutral-300 hover:bg-white/5">
                 <span className="w-6 text-center text-lg leading-6">⎋</span>
                 登出

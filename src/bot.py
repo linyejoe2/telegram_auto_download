@@ -13,7 +13,7 @@ from telethon import TelegramClient
 from telethon.errors import FloodWaitError, RPCError
 from telethon.tl.types import DocumentAttributeVideo, PeerChannel
 from telegram import Update, BotCommand, InputMediaPhoto, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import RetryAfter
+from telegram.error import NetworkError, RetryAfter
 from telegram.ext import Application, MessageHandler, CallbackQueryHandler, CommandHandler, filters, ContextTypes
 
 from . import flood_gate
@@ -1925,12 +1925,27 @@ class TelegramMediaBot:
         self.folder_navigator = FolderNavigator(base_path=new_path)
         os.makedirs(new_path, exist_ok=True)
 
+    async def _initialize_bot_api(self):
+        """app.initialize() needs api.telegram.org. Right after Windows starts (Start with Windows) the
+        network / DNS is often not ready yet ("getaddrinfo failed"), and giving up there left no bot: wait and
+        try again instead (the Telethon session stays connected). Only network errors are retried, a wrong
+        token still stops the bot; stopping / restarting it cancels the wait."""
+        delay = 5
+        while True:
+            try:
+                await self.app.initialize()
+                return
+            except NetworkError as e:  # also TimedOut
+                logger.warning(f'連不上 Telegram Bot API（{e}），網路可能還沒準備好，{delay} 秒後重試…')
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60)
+
     async def run(self):
         try:
             await self.start_client()
             self.owner_id = (await self.client.get_me()).id
             logger.info('正在啟動 Telegram Bot...')
-            await self.app.initialize()
+            await self._initialize_bot_api()
             try:
                 await self.app.bot.set_my_commands([
                     BotCommand('files', '瀏覽 / 預覽 / 刪除已下載的檔案'),
@@ -1941,7 +1956,7 @@ class TelegramMediaBot:
                 logger.warning(f'設定 Bot 指令選單失敗: {e}')
             await self.app.start()
             logger.info('Bot 已啟動！可以開始轉發訊息了')
-            await self.app.updater.start_polling()
+            await self.app.updater.start_polling(bootstrap_retries=5)
             await self._start_upload_client()
 
             self.queue_task = asyncio.create_task(self._queue_worker())
@@ -1950,8 +1965,13 @@ class TelegramMediaBot:
 
             while True:
                 await asyncio.sleep(1)
+                # polling that stopped by itself leaves a bot that no longer answers
+                if not self.app.updater.running:
+                    raise RuntimeError('Telegram 輪詢已停止')
 
         except Exception as e:
+            # run() then returns normally: the Windows app sees it ended and shows why (last_error)
+            self.last_error = str(e) or type(e).__name__
             logger.error(f'Bot 運行出錯: {e}')
         finally:
             self._jobs_waiting.clear()            # nothing new may start while stopping

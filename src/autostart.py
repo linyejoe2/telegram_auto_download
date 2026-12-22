@@ -25,16 +25,47 @@ def app_dir() -> str:
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def command() -> str:
-    """The command Windows runs at sign-in."""
+def launch_args() -> list:
+    """How to start this app in GUI mode: the exe, or (from source) pythonw.exe + main.py."""
     if getattr(sys, 'frozen', False):
-        return f'"{os.path.abspath(sys.executable)}" --gui {STARTUP_ARG}'
+        return [os.path.abspath(sys.executable), '--gui']
     # from source: pythonw.exe so no console window opens
     python = os.path.abspath(sys.executable)
     pythonw = os.path.join(os.path.dirname(python), 'pythonw.exe')
     if os.path.exists(pythonw):
         python = pythonw
-    return f'"{python}" "{os.path.join(app_dir(), "main.py")}" --gui {STARTUP_ARG}'
+    return [python, os.path.join(app_dir(), 'main.py'), '--gui']
+
+
+def command() -> str:
+    """The command Windows runs at sign-in."""
+    return ' '.join(f'"{a}"' if not a.startswith('--') else a for a in launch_args() + [STARTUP_ARG])
+
+
+def relaunch(hidden: bool):
+    """Start a new copy of the app that waits until this process has exited (main.py --after-pid), so
+    the web library's port and the Telethon session are free by then. Raises OSError.
+    hidden: start in the tray (--startup) as when Windows starts it."""
+    import subprocess
+    args = launch_args() + ['--after-pid', str(os.getpid())] + ([STARTUP_ARG] if hidden else [])
+    env = dict(os.environ)
+    # the new copy reads .env itself (a file edited by hand since this one started counts)
+    try:
+        from dotenv import dotenv_values
+        for key in dotenv_values(os.path.join(app_dir(), '.env')):
+            env.pop(key, None)
+    except Exception:
+        pass
+    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'  # an independent instance, not a child of this bundle
+    flags = 0
+    if os.name == 'nt':
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    kwargs = dict(cwd=app_dir(), env=env, close_fds=True, stdin=subprocess.DEVNULL,
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:  # leave the job object too, if any, so the new copy outlives this one
+        subprocess.Popen(args, creationflags=flags | getattr(subprocess, 'CREATE_BREAKAWAY_FROM_JOB', 0), **kwargs)
+    except OSError:
+        subprocess.Popen(args, creationflags=flags, **kwargs)
 
 
 def _read(key_path: str):

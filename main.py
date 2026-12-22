@@ -12,6 +12,19 @@ import argparse
 import io
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+# Restarted from the web library (src/autostart.py relaunch): wait until the old copy has exited so its
+# port and the Telethon session are free
+# (inline: importing the src package here would load config and .env too early)
+if '--after-pid' in sys.argv[1:] and os.name == 'nt':
+    try:
+        import ctypes
+        _handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False,  # SYNCHRONIZE
+                                                     int(sys.argv[sys.argv.index('--after-pid') + 1]))
+        if _handle:
+            ctypes.windll.kernel32.WaitForSingleObject(_handle, 60000)  # at most a minute
+            ctypes.windll.kernel32.CloseHandle(_handle)
+    except (IndexError, ValueError, OSError):
+        pass
 # Started by Windows at sign-in (src/autostart.py): the working folder is System32, so switch to the app
 # folder before config loads .env (the Telethon session, assets and logs are relative to it too)
 if '--startup' in sys.argv[1:]:
@@ -105,6 +118,8 @@ if __name__ == "__main__":
     parser.add_argument("--cli", action="store_true", help="Run in CLI mode (default)")
     parser.add_argument("--startup", action="store_true",
                         help="Started by Windows at sign-in: GUI hidden in the tray (Start with Windows)")
+    parser.add_argument("--after-pid", type=int, metavar="PID",
+                        help="Wait until this process has exited first (restart from the web library)")
     
     args = parser.parse_args()
     
