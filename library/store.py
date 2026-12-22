@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 BACKGROUND_WORKERS = 2
 MEDIA_URL = '/library/media'   # matches server.PREFIX
+SHARED_FIELDS = ('title', 'actors', 'series', 'labels', 'rating')   # the same for every version of a video
+MAX_LABELS = 50
 SETTLE_SECONDS = 90          # a file changed more recently may still be downloading / copying: wait
 _BAD_NAME_CHARS = set('<>:"/\\|?*')
 
@@ -284,6 +286,8 @@ class Library:
             'folder': folder,
             'actors': meta.get('actors') or [],
             'series': meta.get('series') or '',
+            'labels': meta.get('labels') or [],
+            'rating': media.clean_rating(meta.get('rating')),
             'description': meta.get('description') or '',   # Telegram message text; matched by the search
             'duration': info.get('duration'),
             'width': info.get('width'),
@@ -370,16 +374,18 @@ class Library:
             return [self.summary(vid, e) for vid, e in self.entries.items() if not kind or e['kind'] == kind]
 
     def tags(self) -> dict:
-        actors, series = {}, {}
+        actors, series, labels = {}, {}, {}
         with self._lock:
             for e in self.entries.values():
                 for a in e['meta'].get('actors') or []:
                     actors[a] = actors.get(a, 0) + 1
+                for t in e['meta'].get('labels') or []:
+                    labels[t] = labels.get(t, 0) + 1
                 s = e['meta'].get('series')
                 if s:
                     series[s] = series.get(s, 0) + 1
         as_list = lambda d: sorted(({'name': k, 'count': v} for k, v in d.items()), key=lambda x: x['name'].lower())
-        return {'actors': as_list(actors), 'series': as_list(series)}
+        return {'actors': as_list(actors), 'series': as_list(series), 'labels': as_list(labels)}
 
     # ── changes ──
 
@@ -423,7 +429,8 @@ class Library:
         return {'deleted': deleted, 'failed': failed}
 
     def _apply(self, vid: str, fields: dict) -> bool:
-        """Write title / actors / series / source to the sidecar (and the other versions); caller holds the lock."""
+        """Write title / actors / series / labels / rating / source to the sidecar (the shared ones to the
+        other versions too); caller holds the lock."""
         entry = self.entries.get(vid)
         if not entry:
             return False
@@ -434,15 +441,19 @@ class Library:
             meta['actors'] = media.clean_tags(fields['actors'])
         if 'series' in fields:
             meta['series'] = str(fields['series'] or '').strip()[:200]
+        if 'labels' in fields:
+            meta['labels'] = media.clean_tags(fields['labels'])[:MAX_LABELS]
+        if 'rating' in fields:
+            meta['rating'] = media.clean_rating(fields['rating'])
         if 'source' in fields:
             meta['source'] = str(fields['source'] or '').strip()[:2000]
         if 'description' in fields:              # per file (not shared by the versions)
             meta['description'] = str(fields['description'] or '').strip()[:5000]
         self._save(entry)
-        if meta.get('group'):                # title / actors / series are shared by all versions
+        if meta.get('group'):                # title / actors / series / labels / rating are shared by all versions
             for mid, m in self._group_members(meta['group']):
                 if mid != vid:
-                    m['meta'].update({k: meta[k] for k in ('title', 'actors', 'series') if k in meta})
+                    m['meta'].update({k: meta[k] for k in SHARED_FIELDS if k in meta})
                     self._save(m)
         if 'actors' in fields:
             self._changed()
@@ -589,8 +600,11 @@ class Library:
             title = (edited or ordered)[0]['meta'].get('title')
             actors = media.clean_tags([a for e in ordered for a in e['meta'].get('actors') or []])
             series = next((e['meta']['series'] for e in ordered if e['meta'].get('series')), '')
+            labels = media.clean_tags([t for e in ordered for t in e['meta'].get('labels') or []])[:MAX_LABELS]
+            rating = max((media.clean_rating(e['meta'].get('rating')) for e in ordered), default=0)
             for e in members.values():
-                e['meta'].update({'group': gid, 'title': title, 'actors': actors, 'series': series})
+                e['meta'].update({'group': gid, 'title': title, 'actors': actors, 'series': series,
+                                  'labels': labels, 'rating': rating})
                 self._save(e)
 
     def _match_new(self, vid: str):

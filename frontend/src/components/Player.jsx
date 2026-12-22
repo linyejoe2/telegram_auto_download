@@ -305,7 +305,8 @@ export default function Player({ video, startAt = 0, onTime, container, nav = {}
     } else poke()
   }
 
-  const fit = fs ? `h-full w-full ${fill ? 'object-cover' : 'object-contain'}` : 'aspect-video w-full object-contain'
+  // max-w-full: a <video> otherwise counts its own size (e.g. 1080 px wide) when the page works out its width
+  const fit = fs ? `h-full w-full ${fill ? 'object-cover' : 'object-contain'}` : 'aspect-video w-full max-w-full object-contain'
   const neighbor = (dir) => {
     const url = dragX !== 0 && nav[dir] ? posterOf?.(dir) : null
     return (

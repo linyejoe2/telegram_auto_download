@@ -100,6 +100,8 @@ def default_meta(video: str) -> dict:
         'title': os.path.splitext(os.path.basename(video))[0],
         'actors': [],
         'series': '',
+        'labels': [],           # 標籤 (free tags, shared by the versions)
+        'rating': 0,            # 評分: 0 = none, else 0.5 .. 5 in half hearts
         'source': '',
         'added': time.time(),
         'info': None,           # see probe_info()
@@ -188,6 +190,21 @@ def _hide(path: str):
             ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x02)
         except Exception:
             pass
+
+
+RATING_MAX = 5
+
+
+def clean_rating(value) -> float:
+    """評分 in half hearts: 0 (none) .. 5, rounded to the nearest 0.5; anything unreadable is 0."""
+    try:
+        value = float(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    if value != value:          # NaN
+        return 0
+    value = round(min(max(value, 0), RATING_MAX) * 2) / 2
+    return int(value) if value == int(value) else value
 
 
 def clean_tags(values) -> List[str]:

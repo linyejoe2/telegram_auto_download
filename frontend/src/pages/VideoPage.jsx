@@ -4,6 +4,7 @@ import { api, fmtBitrate, fmtDuration, fmtSize, listNeighbors, MEDIA, resolution
 import Player from '../components/Player.jsx'
 import AppMenu from '../components/AppMenu.jsx'
 import TagInput from '../components/TagInput.jsx'
+import HeartRating from '../components/HeartRating.jsx'
 
 function InfoRow({ label, children }) {
   return (
@@ -30,6 +31,41 @@ function remember(map, key, value) {
 
 const formOf = (v) => ({ _id: v.id, title: v.title, actors: v.actors, series: v.series, source: v.source, description: v.description || '' })
 const SWIPE_MIN = 60 // px a finger must travel to switch photo
+const QUICK_LABELS = 12 // most used 標籤 offered as one-tap chips
+
+// 評分 / 標籤: saved as soon as they change (no 儲存 button), so they can be set while the video plays
+function RateCard({ video, labels, onSave }) {
+  const quick = labels.filter((l) => !video.labels.includes(l.name)).slice(0, QUICK_LABELS)
+  return (
+    <section className="space-y-3 rounded-xl bg-neutral-900 p-3 ring-1 ring-white/5">
+      <HeartRating value={video.rating || 0} onChange={(rating) => onSave({ rating })} />
+      <div className="space-y-1.5">
+        <TagInput
+          tone="sky"
+          value={video.labels}
+          onChange={(next) => onSave({ labels: next })}
+          suggestions={labels.map((l) => l.name)}
+          placeholder="加上標籤（Enter 新增）"
+        />
+        {quick.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {quick.map((l) => (
+              <button
+                key={l.name}
+                type="button"
+                onClick={() => onSave({ labels: [...video.labels, l.name] })}
+                className="rounded-md bg-neutral-800 px-2 py-0.5 text-xs text-neutral-300 ring-1 ring-white/10 hover:bg-sky-500/20 hover:text-sky-100"
+                title={`加上標籤「${l.name}」（${l.count} 個項目）`}
+              >
+                ＋ {l.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
 
 // the 9 screenshots in their own shape (portrait videos are not cropped to landscape). The shape comes
 // from the first screenshot once it loads (rotated phone videos are recorded landscape), until then from
@@ -65,7 +101,7 @@ export default function VideoPage({ guard, onLogout }) {
 
   const [video, setVideo] = useState(null)
   const [error, setError] = useState('')
-  const [tags, setTags] = useState({ actors: [], series: [] })
+  const [tags, setTags] = useState({ actors: [], series: [], labels: [] })
   const [form, setForm] = useState(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -258,6 +294,25 @@ export default function VideoPage({ guard, onLogout }) {
     }
   }
 
+  // 評分 / 標籤: shown at once, saved in the background; a failed save goes back to what the server has
+  async function quickSave(fields) {
+    const before = video
+    setVideo((v) => ({ ...v, ...fields }))
+    try {
+      const v = await api.update(id, fields)
+      remember(detailCache, id, v)
+      if (currentId.current === id) setVideo(v)
+      if ('labels' in fields) api.tags().then(setTags).catch(() => {})
+    } catch (err) {
+      if (currentId.current === id) setVideo(before)
+      try {
+        guard(err)
+      } catch (e) {
+        alert(`儲存失敗：${e.message}`)
+      }
+    }
+  }
+
   async function regenerate() {
     try {
       await api.regenerateShots(id)
@@ -331,9 +386,12 @@ export default function VideoPage({ guard, onLogout }) {
     form.source !== video.source ||
     form.description !== (video.description || '') ||
     form.actors.join('\n') !== video.actors.join('\n')
+  const rate = <RateCard video={video} labels={tags.labels || []} onSave={quickSave} />
 
   return (
-    <div className="mx-auto max-w-[1400px] px-4 pb-16">
+    // overflow-x-clip + a minmax(0,1fr) column: nothing on the page (player, controls, a long name) can make it
+    // wider than the screen on a phone (clip, unlike hidden, keeps the sticky / fullscreen behaviour)
+    <div className="mx-auto max-w-[1400px] overflow-x-clip px-4 pb-16">
       <div className="flex items-center gap-3 py-3">
         <Link to={backTo} className="rounded-lg bg-neutral-800 px-3 py-1.5 text-sm hover:bg-neutral-700">← 返回</Link>
         <h1 className="min-w-0 truncate text-lg font-semibold" title={video.title}>{video.title}</h1>
@@ -342,8 +400,8 @@ export default function VideoPage({ guard, onLogout }) {
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <section className="space-y-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <section className="min-w-0 space-y-4">
           {video.error && (
             <div className="space-y-2 rounded-xl bg-red-950/50 p-4 text-sm ring-1 ring-red-500/30">
               <p className="text-red-200">⚠ {photo ? '無法讀取這張圖片' : '無法產生截圖'}：{video.error}</p>
@@ -416,7 +474,7 @@ export default function VideoPage({ guard, onLogout }) {
               )}
             </div>
           ) : playFrom !== null ? (
-            <div ref={stage}>
+            <div ref={stage} className="min-w-0">
               {/* keyed by the shown video: right after a swipe the old one is still shown for a moment */}
               <Player
                 key={`${video.id}-${playFrom}`}
@@ -491,6 +549,7 @@ export default function VideoPage({ guard, onLogout }) {
                   </span>
                 )}
               </div>
+              {rate}
               {video.shots.length > 0 ? (
                 <ShotGrid key={video.id} video={video} shotTime={shotTime} onPick={(i) => setPlayFrom(shotTime(i))} />
               ) : (
@@ -498,6 +557,7 @@ export default function VideoPage({ guard, onLogout }) {
               )}
             </>
           )}
+          {(photo || playFrom !== null) && rate}
           {video.versions?.length > 1 && (
             <section className="rounded-xl bg-neutral-900 p-3 ring-1 ring-white/5">
               <div className="mb-2 flex items-center gap-2">
@@ -528,7 +588,7 @@ export default function VideoPage({ guard, onLogout }) {
           )}
         </section>
 
-        <aside className="space-y-6">
+        <aside className="min-w-0 space-y-6">
           <form onSubmit={save} className="space-y-3 rounded-xl bg-neutral-900 p-4 ring-1 ring-white/5">
             <h2 className="font-medium">{photo ? '圖片資訊' : '影片資訊'}</h2>
             <label className="block space-y-1">

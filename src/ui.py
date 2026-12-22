@@ -28,7 +28,7 @@ class TelegramBotGUI:
     def __init__(self, start_hidden: bool = False):
         # started by Windows at sign-in (main.py --startup): only the tray icon at first
         self.start_hidden = start_hidden
-        self.version = "v3.17.0"
+        self.version = "v3.18.0"
         self.root = tk.Tk()
         if start_hidden:
             self.root.withdraw()  # no window flashing up while the app is set up

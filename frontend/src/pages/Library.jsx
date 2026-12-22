@@ -14,11 +14,34 @@ const SHAPES = {
   portrait: { label: '直式', title: '只顯示直式（高大於寬）', icon: 'h-3.5 w-2.5' },
 }
 
+// 評分 filter (?rating=): at least n hearts, or only rated / unrated items
+const RATINGS = {
+  '': '全部',
+  5: '♥ 5',
+  4.5: '♥ 4.5 以上',
+  4: '♥ 4 以上',
+  3.5: '♥ 3.5 以上',
+  3: '♥ 3 以上',
+  2: '♥ 2 以上',
+  1: '♥ 1 以上',
+  rated: '已評分',
+  none: '未評分',
+}
+
+function ratingMatches(filter, rating) {
+  if (!filter) return true
+  if (filter === 'rated') return rating > 0
+  if (filter === 'none') return !rating
+  return rating >= Number(filter)
+}
+
 const SORTS = {
   added:{ label: '最新加入', fn: (a, b) => (b.added || 0) - (a.added || 0) },
   title: { label: '標題', fn: (a, b) => a.title.localeCompare(b.title, 'zh-Hant') },
   duration: { label: '片長', fn: (a, b) => (b.duration || 0) - (a.duration || 0) },
   size: { label: '檔案大小', fn: (a, b) => (b.size || 0) - (a.size || 0) },
+  // most hearts first, unrated last; the same rating newest first
+  rating: { label: '評分', fn: (a, b) => (b.rating || 0) - (a.rating || 0) || (b.added || 0) - (a.added || 0) },
   // resolution (short side, so portrait videos count the same) first, then bit rate
   quality: {
     label: '畫質',
@@ -83,7 +106,7 @@ export default function Library({ guard, onLogout }) {
   const navigate = useNavigate()
   const [videos, setVideos] = useState(null)
   const [folders, setFolders] = useState([{ path: '', videos: 0 }])
-  const [tags, setTags] = useState({ actors: [], series: [] })
+  const [tags, setTags] = useState({ actors: [], series: [], labels: [] })
   const [processing, setProcessing] = useState(0)
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState(readView)
@@ -104,6 +127,8 @@ export default function Library({ guard, onLogout }) {
   const q = params.get('q') || ''
   const actor = params.get('actor') || ''
   const series = params.get('series') || ''
+  const label = params.get('label') || '' // 標籤
+  const rating = RATINGS[params.get('rating')] ? params.get('rating') : '' // 評分
   const folder = params.get('folder') || ''
   const shape = SHAPES[params.get('shape')] ? params.get('shape') : '' // 直式 / 橫式 ('' = 全部)
   const sort =SORTS[params.get('sort')] ? params.get('sort') : 'added'
@@ -454,12 +479,14 @@ export default function Library({ guard, onLogout }) {
     const matching = videos
       .filter((v) => !actor || v.actors.includes(actor))
       .filter((v) => !series || v.series === series)
+      .filter((v) => !label || (v.labels || []).includes(label))
+      .filter((v) => ratingMatches(rating, v.rating || 0))
       .filter((v) => !folder || v.folder === folder || v.folder.startsWith(folder + '/'))
       .filter((v) => !shape || v.orientation === shape || v.orientation === 'square')
       .filter(
         (v) =>
           !needle ||
-          [v.title, v.file, v.folder, v.series, v.description, ...v.actors].some((s) => (s || '').toLowerCase().includes(needle)),
+          [v.title, v.file, v.folder, v.series, v.description, ...v.actors, ...(v.labels || [])].some((s) => (s || '').toLowerCase().includes(needle)),
       )
     // versions of the same video show once: the best quality one that passes the filters
     const groupSize = {}
@@ -477,7 +504,7 @@ export default function Library({ guard, onLogout }) {
       return items.sort((a, b) => key.get(a.id) - key.get(b.id))
     }
     return items.sort(SORTS[sort]?.fn || SORTS.added.fn)
-  }, [videos, q, actor, series, folder, shape, sort, seed])
+  }, [videos, q, actor, series, label, rating, folder, shape, sort, seed])
 
   // Scroll position per view (folder / filters / sort = the query string), kept for this tab: coming back
   // from a video or reloading puts the list where it was. Restored once, after the list has rendered;
@@ -645,7 +672,7 @@ export default function Library({ guard, onLogout }) {
     dragIds: selected.has(v.id) ? pickedIds : undefined,
   })
 
-  const filtered = q || actor || series || folder || shape
+  const filtered = q || actor || series || label || rating || folder || shape
   // folder counts of what is shown (影片 / 圖片 / both)
   const counted = useMemo(
     () => folders.map((f) => ({ ...f, videos: kind === 'photo' ? f.photos || 0 : kind === 'video' ? f.videos : f.videos + (f.photos || 0) })),
@@ -761,7 +788,7 @@ export default function Library({ guard, onLogout }) {
             <input
               value={q}
               onChange={(e) => setParam('q', e.target.value)}
-              placeholder="搜尋標題、主演、系列、描述、資料夾…"
+              placeholder="搜尋標題、主演、系列、標籤、描述、資料夾…"
               className="min-w-56 flex-1 rounded-lg bg-neutral-800 px-3 py-1.5 text-sm outline-none ring-1 ring-white/10 focus:ring-accent"
             />
             <Select label="主演" value={actor} onChange={(v) => setParam('actor', v)}>
@@ -790,6 +817,17 @@ export default function Library({ guard, onLogout }) {
                 改名
               </button>
             )}
+            <Select label="標籤" value={label} onChange={(v) => setParam('label', v)}>
+              <option value="">全部</option>
+              {(tags.labels || []).map((t) => (
+                <option key={t.name} value={t.name}>{`${t.name} (${t.count})`}</option>
+              ))}
+            </Select>
+            <Select label="評分" value={rating} onChange={(v) => setParam('rating', v)}>
+              {Object.entries(RATINGS).map(([k, l]) => (
+                <option key={k || 'any'} value={k}>{l}</option>
+              ))}
+            </Select>
             <Select label="排序" value={sort} onChange={(v) => setSort(v)}>
               {Object.entries(SORTS).map(([k, s]) => (
                 <option key={k} value={k}>{s.label}</option>

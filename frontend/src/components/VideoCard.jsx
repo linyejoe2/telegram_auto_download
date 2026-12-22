@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { RatingBadge } from './HeartRating.jsx'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { dimensions, fmtBitrate, fmtDuration, fmtSize, MEDIA, releaseVideo, resolutionLabel, setDragItems } from '../api.js'
@@ -239,8 +240,9 @@ export default function VideoCard({ video, search, onMenu, selecting, selected, 
         </div>
       )}
       {preview.on && <PreviewVideo id={video.id} expand />}
-      {(length || video.versions > 1) && (
+      {(length || video.versions > 1 || video.rating > 0) && (
         <div className="pointer-events-none absolute right-1.5 top-1.5 flex gap-1 text-[11px] font-medium leading-5 text-white sm:right-2 sm:top-2">
+          {video.rating > 0 && <RatingBadge value={video.rating} className="rounded-md bg-black/55 px-1.5 backdrop-blur-sm" />}
           {video.versions > 1 && <span className="rounded-md bg-black/55 px-1.5 backdrop-blur-sm">{video.versions} 個版本</span>}
           {length && <span className="rounded-md bg-black/55 px-1.5 tabular-nums backdrop-blur-sm">{length}</span>}
         </div>
@@ -334,6 +336,7 @@ export function VideoRow({ video, search, onMenu, selecting, selected, onSelect,
           {photo && <span className="mr-1" aria-label="圖片">🖼</span>}
           {video.title}
           {video.versions > 1 && <span className="ml-2 rounded bg-accent/30 px-1.5 py-0.5 text-[11px] font-normal">{video.versions} 個版本</span>}
+          <RatingBadge value={video.rating} className="ml-2 text-xs font-normal text-neutral-300" />
         </p>
         <p className="truncate text-xs text-neutral-500" title={`${video.folder}/${video.file}`}>
           {video.folder ? `${video.folder}/` : ''}{video.file}

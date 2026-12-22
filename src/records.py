@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 DELETED_FILE = 'deleted.json'
 REFRESH_SECONDS = 120          # re-walk the folder at most this often (another PC may have added files)
 META_SUFFIX = '.meta.json'
-KEPT_LIBRARY_FIELDS = ('title', 'actors', 'series', 'source', 'description')   # restored when a deleted file comes back
+KEPT_LIBRARY_FIELDS = ('title', 'actors', 'series', 'source', 'description', 'rating', 'labels')   # restored when a deleted file comes back
 
 
 def _now() -> str:

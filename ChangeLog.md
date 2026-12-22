@@ -1,5 +1,13 @@
 # ChangeLog
 
+## [3.18.0] - 2026-12-22 - Ratings And Tags In The Web Library
+### Added
+- Web library 評分 (five hearts in half steps, 0 = none) and 標籤 (free tags, separate from 主演 / 系列), set only on the item page (video or photo): new `frontend/src/components/HeartRating.jsx` (`HeartRating`, `RatingBadge`) and a `RateCard` in `VideoPage.jsx` under the cover / player / photo, saved at once without a 儲存 button (`quickSave()`, reverts with 「儲存失敗」 on error) so it can be set while the video plays; `TagInput` `tone` prop, one-tap chips of the 12 most used tags; no multi-select rating / tagging in the list
+- Library page: 標籤 (`?label=`) and 評分 (`?rating=`, N 以上 / 已評分 / 未評分) filters (count toward 清除篩選), sort 評分, search also matches tags; cards show a ♥ pill, the list view a `RatingBadge`
+- Backend: sidecar keys `labels` (`media.clean_tags`, max 50) and `rating` (`media.clean_rating()`, nearest 0.5, 0..5); `Library.summary()` / `_apply()` / `tags()` (`GET /library/api/tags` also returns `labels`); `store.SHARED_FIELDS` copies rating and tags to every version of a group, `_join()` merges tags and keeps the highest rating; `src/records.py` `KEPT_LIBRARY_FIELDS` keeps both for a deleted file that is downloaded again
+### Fixed
+- A portrait video on a phone could make the page wider than the screen: the item page is now guarded (`overflow-x-clip` root, `grid-cols-[minmax(0,1fr)]` with `min-w-0` children, `max-w-full` on `<video>`); not reproducible in desktop Chrome at 320-390 px, so it is a guard rather than a confirmed root cause
+
 ## [3.17.0] - 2026-12-21 - Restart From The Web, Bot Startup Retry
 ### Added
 - Web library 設定 page `Service` section (`frontend/src/pages/Settings.jsx`): Telegram Bot state (執行中 / 已停止 / 重新啟動中, how long, 原因), polled every 3 s, with 「🔄 重新啟動 Bot」 and 「⟳ 重新啟動整個程式」 (confirm first; the app restart waits for the new `pid` from `/api/system`, 120 s limit); the ☰ menu (`AppMenu.jsx`) shows the bot status above 登出; `api.js` `BOT_STATES`, `system()`, `restartBot()`, `restartApp()`
