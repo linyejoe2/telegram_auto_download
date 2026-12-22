@@ -131,6 +131,7 @@ export default function Library({ guard, onLogout }) {
   const rating = RATINGS[params.get('rating')] ? params.get('rating') : '' // 評分
   const folder = params.get('folder') || ''
   const shape = SHAPES[params.get('shape')] ? params.get('shape') : '' // 直式 / 橫式 ('' = 全部)
+  const broken = params.get('broken') === '1' // only files that can't be read (error) or are cut off (damage)
   const sort =SORTS[params.get('sort')] ? params.get('sort') : 'added'
   const seed = params.get('seed') || '' // 隨機: fixes the order
   const kind = KINDS[params.get('kind')] ? params.get('kind') : storedKind() // 影片 / 圖片 / 全部
@@ -483,6 +484,7 @@ export default function Library({ guard, onLogout }) {
       .filter((v) => ratingMatches(rating, v.rating || 0))
       .filter((v) => !folder || v.folder === folder || v.folder.startsWith(folder + '/'))
       .filter((v) => !shape || v.orientation === shape || v.orientation === 'square')
+      .filter((v) => !broken || v.error || v.damage)
       .filter(
         (v) =>
           !needle ||
@@ -504,7 +506,8 @@ export default function Library({ guard, onLogout }) {
       return items.sort((a, b) => key.get(a.id) - key.get(b.id))
     }
     return items.sort(SORTS[sort]?.fn || SORTS.added.fn)
-  }, [videos, q, actor, series, label, rating, folder, shape, sort, seed])
+  }, [videos, q, actor, series, label, rating, folder, shape, broken, sort, seed])
+  const brokenCount = useMemo(() => (videos || []).filter((v) => v.error || v.damage).length, [videos])
 
   // Scroll position per view (folder / filters / sort = the query string), kept for this tab: coming back
   // from a video or reloading puts the list where it was. Restored once, after the list has rendered;
@@ -672,7 +675,7 @@ export default function Library({ guard, onLogout }) {
     dragIds: selected.has(v.id) ? pickedIds : undefined,
   })
 
-  const filtered = q || actor || series || label || rating || folder || shape
+  const filtered = q || actor || series || label || rating || folder || shape || broken
   // folder counts of what is shown (影片 / 圖片 / both)
   const counted = useMemo(
     () => folders.map((f) => ({ ...f, videos: kind === 'photo' ? f.photos || 0 : kind === 'video' ? f.videos : f.videos + (f.photos || 0) })),
@@ -828,6 +831,16 @@ export default function Library({ guard, onLogout }) {
                 <option key={k || 'any'} value={k}>{l}</option>
               ))}
             </Select>
+            {(brokenCount > 0 || broken) && (
+              <button
+                onClick={() => setParam('broken', broken ? '' : '1')}
+                aria-pressed={broken}
+                className={`rounded-lg px-3 py-1.5 text-sm ${broken ? 'bg-red-600/80 text-white' : 'bg-neutral-800 text-red-300 hover:bg-neutral-700'}`}
+                title="只顯示不完整（後段讀不到畫面）或無法讀取的檔案，可以打開後按「⬇ 重新下載」"
+              >
+                ⚠ 不正常 ({brokenCount})
+              </button>
+            )}
             <Select label="排序" value={sort} onChange={(v) => setSort(v)}>
               {Object.entries(SORTS).map(([k, s]) => (
                 <option key={k} value={k}>{s.label}</option>

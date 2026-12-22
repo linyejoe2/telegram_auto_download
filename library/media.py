@@ -26,6 +26,7 @@ VIDEO_EXTS = {'.mp4', '.mkv', '.mov', '.avi', '.webm', '.wmv', '.flv', '.m4v', '
 IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
 SHOT_COUNT = 9
 SHOT_WIDTH = 640
+SHOT_RETRY_BEFORE = 15      # a failed screenshot is tried again decoding from this many seconds earlier
 THUMB_MAX = (640, 1280)          # photo thumbnail: at most this wide / tall
 META_VERSION = 1
 _meta_lock = threading.RLock()   # the library and the bot (download records) both write sidecars
@@ -403,10 +404,13 @@ def stream_command(ffmpeg: str, path: str, start: float, key: str, encoder: str)
 # ─── screenshots ─────────────────────────────────────────────────────────────
 
 def make_screenshots(video: str, duration: float, count: int = SHOT_COUNT) -> List[str]:
-    """`count` evenly spaced frames as JPEGs in the hidden shots folder. Returns the file names."""
+    """`count` evenly spaced frames as JPEGs in the hidden shots folder. Returns the file names of the
+    frames that could be read (`NN.jpg`, NN = position 1..count, so damage_of() sees which are missing)."""
     ffmpeg = find_tool('ffmpeg')
     if not ffmpeg:
         raise RuntimeError('找不到 ffmpeg（請安裝並加入 PATH，或設定 FFMPEG_PATH）')
+    if duration > 0 and count > 1:          # a longer audio track: frames past the picture's end don't exist
+        duration = _video_stream_duration(video) or duration
     folder = shots_dir(video)
     if os.path.isdir(folder):
         for old in os.listdir(folder):
@@ -423,18 +427,97 @@ def make_screenshots(video: str, duration: float, count: int = SHOT_COUNT) -> Li
         t = duration * (i + 1) / (count + 1) if duration > 0 else 0
         name = f"{i + 1:02d}.jpg"
         out = os.path.join(folder, name)
-        subprocess.run(
-            [ffmpeg, '-y', '-hide_banner', '-loglevel', 'error', *threads, '-ss', f'{t:.2f}', '-i', video,
-             '-frames:v', '1', '-vf', f'scale={SHOT_WIDTH}:-2', '-q:v', '4', *threads, out],
-            capture_output=True, timeout=120, creationflags=_NO_WINDOW,
-        )
-        if os.path.exists(out) and os.path.getsize(out) > 0:
-            names.append(name)
+        # MPEG-TS (no index) can land after the keyframe it needs and decode nothing: then once more from
+        # SHOT_RETRY_BEFORE seconds earlier, decoding up to the spot. A part that isn't in the file fails both.
+        for before in ((0, SHOT_RETRY_BEFORE) if t > 0 else (0,)):
+            pre = min(t, before)
+            subprocess.run(
+                [ffmpeg, '-y', '-hide_banner', '-loglevel', 'error', *threads, '-ss', f'{t - pre:.2f}', '-i', video,
+                 *(['-ss', f'{pre:.2f}'] if pre else []),
+                 '-frames:v', '1', '-vf', f'scale={SHOT_WIDTH}:-2', '-q:v', '4', *threads, out],
+                capture_output=True, timeout=120, creationflags=_NO_WINDOW,
+            )
+            if os.path.exists(out) and os.path.getsize(out) > 0:
+                names.append(name)
+                break
         if duration <= 0:
             break
     if not names:
-        raise RuntimeError('無法擷取影片截圖')
+        raise RuntimeError('無法擷取影片截圖（讀不到任何畫面，檔案可能損毀）')
     return names
+
+
+# ─── damaged files ───────────────────────────────────────────────────────────
+
+def damage_of(video: str, duration: float, shots: List[str], count: int = SHOT_COUNT) -> str:
+    """'' or why a video looks broken although it opens: a truncated file (interrupted download, only the
+    preview part of a PikPak share) keeps its full length in the header, so ffprobe is happy, but frames
+    after the cut can't be read. Checks which of the `count` screenshots are missing (make_screenshots
+    names them by position) and, when all are there, one frame near the end of the picture."""
+    if duration <= 0:
+        return ''                                       # length unknown: only one screenshot was taken
+    have = {name for name in shots or []}
+    missing = [i for i in range(1, count + 1) if f'{i:02d}.jpg' not in have]
+    if missing:
+        first = missing[0]
+        if missing == list(range(first, count + 1)):   # everything from some point on: the file is cut there
+            seen = round((first - 1) / (count + 1) * 100)
+            return (f'影片大約 {seen}% 之後讀不到畫面，檔案不完整（下載可能中斷或只下載到預覽的部分），請重新下載'
+                    if seen else '讀不到影片畫面，檔案可能損毀，請重新下載')
+        return f'第 {"、".join(str(i) for i in missing)} 張截圖讀不到畫面，影片中間可能有損壞的部分'
+    missing_end = _missing_at_end(video, duration)
+    if missing_end:
+        return (f'影片最後 {_clock(missing_end)} 讀不到畫面，檔案不完整（下載可能中斷），請重新下載' if missing_end > 0
+                else '影片最後一段讀不到畫面，檔案不完整（下載可能中斷），請重新下載')
+    return ''
+
+
+END_TAIL = 10.0          # seconds of packets read at the end of the picture
+END_TOLERANCE = 1.0      # complete files end within milliseconds of the stream's length
+
+
+def _missing_at_end(video: str, duration: float) -> float:
+    """Seconds of picture missing at the end: the last video packet in the file vs the stream's length
+    (packets, not a decoded frame, so a slideshow whose last frame starts long before the end is fine).
+    0 = complete or can't be told, -1 = not one packet in the last END_TAIL seconds."""
+    ffprobe = find_tool('ffprobe')
+    if not ffprobe:
+        return 0
+    start, length, counted = _video_timing(video)
+    length = length or duration
+    if os.path.splitext(video)[1].lower() == '.avi' and counted > length:
+        length = counted            # a cut AVI has no index: its length is guessed from the part that's there
+    if length <= 0:
+        return 0
+    try:
+        r = subprocess.run(
+            [ffprobe, '-v', 'quiet', '-select_streams', 'v:0',
+             '-read_intervals', f'{start + max(0.0, length - END_TAIL):.3f}%',
+             '-show_entries', 'packet=pts_time,duration_time', '-of', 'csv=p=0', video],
+            capture_output=True, text=True, timeout=120, creationflags=_NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    lines = [line.split(',') for line in r.stdout.splitlines() if line.strip()]
+    end = None
+    for parts in lines:
+        try:
+            pts = float(parts[0])
+        except ValueError:                     # N/A: no timestamps
+            continue
+        try:
+            pts += float(parts[1]) if len(parts) > 1 else 0
+        except ValueError:
+            pass
+        end = pts if end is None else max(end, pts)
+    if end is None:
+        return 0 if lines else -1               # packets without timestamps: can't tell
+    gap = start + length - end
+    return gap if gap > END_TOLERANCE else 0
+
+
+def _clock(seconds: float) -> str:
+    s = int(round(seconds))
+    return f'{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}' if s >= 3600 else f'{s // 60}:{s % 60:02d}' if s >= 60 else f'{s} 秒'
 
 
 # ─── hover preview clip ──────────────────────────────────────────────────────
@@ -508,16 +591,42 @@ def make_preview(video: str, duration: float) -> str:
 
 def _video_stream_duration(video: str) -> float:
     """Length of the picture itself (the container's duration also counts a longer audio track); 0 if unknown."""
+    return _video_timing(video)[1]
+
+
+def _video_timing(video: str) -> Tuple[float, float, float]:
+    """(start time, length, frame count / frame rate) of the first video stream in seconds, 0 if unknown.
+    MKV / WebM keep the length in a DURATION tag (HH:MM:SS.fraction), MPEG-TS timestamps start at about 1.4 s;
+    the frame count comes from the header (AVI: a cut file's length is estimated from what is there)."""
     ffprobe = find_tool('ffprobe')
     if not ffprobe:
-        return 0
+        return 0.0, 0.0, 0.0
     try:
-        r = subprocess.run([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=duration',
-                            '-of', 'default=nw=1:nk=1', video],
-                           capture_output=True, text=True, timeout=30, creationflags=_NO_WINDOW)
-        return float(r.stdout.strip().splitlines()[0])
-    except (ValueError, IndexError, OSError, subprocess.SubprocessError):
-        return 0
+        r = subprocess.run([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                            'stream=start_time,duration,nb_frames,avg_frame_rate:stream_tags', '-of', 'json', video],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
+                           creationflags=_NO_WINDOW)
+        stream = (json.loads(r.stdout or '{}').get('streams') or [{}])[0]
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return 0.0, 0.0, 0.0
+
+    def number(value) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
+
+    length = number(stream.get('duration'))
+    if not length:
+        tag = next((v for k, v in (stream.get('tags') or {}).items() if k.upper().startswith('DURATION')), '')
+        try:
+            h, m, s = str(tag).split(':')
+            length = int(h) * 3600 + int(m) * 60 + float(s)
+        except ValueError:
+            length = 0.0
+    fps = _fps(stream.get('avg_frame_rate') or '') or 0
+    counted = number(stream.get('nb_frames')) / fps if fps else 0.0
+    return number(stream.get('start_time')), length, counted
 
 
 # ─── photos ──────────────────────────────────────────────────────────────────

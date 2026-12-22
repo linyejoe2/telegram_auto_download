@@ -162,6 +162,29 @@ def get_legacy_database_path():
 DOWNLOADS_DIR = get_downloads_dir()
 LOGS_DIR = os.path.join(get_app_dir(), 'logs')
 
+
+def env_file_path() -> str:
+    """The app's .env (beside the exe / the project root)."""
+    return os.path.join(get_app_dir(), '.env')
+
+
+def save_env_values(values: dict, path: str = None) -> None:
+    """Write settings to .env and os.environ at once (v3.20.0, used by the web library); a value of None or
+    '' removes the key. Other keys and comments in the file are kept."""
+    from dotenv import dotenv_values, set_key, unset_key
+    path = path or env_file_path()
+    if not os.path.exists(path):
+        open(path, 'a', encoding='utf-8').close()
+    present = dotenv_values(path).keys()
+    for key, value in values.items():
+        if value is None or value == '':
+            os.environ.pop(key, None)
+            if key in present:
+                unset_key(path, key, quote_mode='always')
+        else:
+            os.environ[key] = str(value)
+            set_key(path, key, str(value), quote_mode='always')
+
 # Bot Configuration
 MAX_FILE_SIZE_MB = 50  # Telegram bot file upload limit
 SESSION_NAME = 'bot_session'

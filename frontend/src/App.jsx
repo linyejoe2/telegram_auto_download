@@ -9,6 +9,7 @@ import Settings from './pages/Settings.jsx'
 import Recognition from './pages/Recognition.jsx'
 import People, { PersonPage } from './pages/People.jsx'
 import Classifier from './pages/Classifier.jsx'
+import Logins from './pages/Logins.jsx'
 
 export default function App() {
   const [authed, setAuthed] = useState(null) // null = checking
@@ -34,6 +35,7 @@ export default function App() {
       <Route path="/v/:id" element={<VideoPage guard={guard} onLogout={onLogout} />} />
       <Route path="/history" element={<History guard={guard} onLogout={onLogout} />} />
       <Route path="/settings" element={<Settings onLogout={onLogout} />} />
+      <Route path="/logins" element={<Logins guard={guard} onLogout={onLogout} />} />
       <Route path="/recognition" element={<Recognition guard={guard} onLogout={onLogout} />} />
       <Route path="/classify" element={<Classifier guard={guard} onLogout={onLogout} />} />
       <Route path="/people" element={<People guard={guard} onLogout={onLogout} />} />

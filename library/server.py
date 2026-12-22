@@ -80,6 +80,14 @@ def _is_https(request: web.Request) -> bool:
     return request.secure or request.headers.get('X-Forwarded-Proto', '').lower() == 'https'
 
 
+async def _json_body(request: web.Request) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 class LibraryServer:
     def __init__(self, base_path: Callable[[], str], password_hash: str, secret: str,
                  port: int = 8765, host: str = '0.0.0.0', similarity_threshold: Optional[float] = None,
@@ -166,6 +174,12 @@ class LibraryServer:
         r.add_get(PREFIX + '/api/system', self.system)
         r.add_post(PREFIX + '/api/system/restart-bot', self.restart_bot)
         r.add_post(PREFIX + '/api/system/restart-app', self.restart_app)
+        r.add_get(PREFIX + '/api/logins/pikpak', self.login_pikpak)
+        r.add_post(PREFIX + '/api/logins/pikpak/test', self.login_pikpak_test)
+        r.add_post(PREFIX + '/api/logins/pikpak/account', self.login_pikpak_account)
+        r.add_post(PREFIX + '/api/logins/pikpak/firefox', self.login_pikpak_firefox)
+        r.add_post(PREFIX + '/api/logins/pikpak/forget', self.login_pikpak_forget)
+        r.add_get(PREFIX + '/api/logins/x', self.login_x)
         r.add_get(PREFIX + '/api/history', self.history)
         r.add_post(PREFIX + '/api/history/redownload', self.redownload)
         r.add_get(PREFIX + '/media/{id}/file', self.media_file)
@@ -268,6 +282,49 @@ class LibraryServer:
         logger.info("影片庫：重新啟動整個程式")
         return web.json_response({'ok': True, 'pid': os.getpid()}, status=202)
 
+    # ── 🔑 登入檢查: logins the link downloaders use (PikPak, X); never sends a token or password back ──
+
+    async def login_pikpak(self, request: web.Request):
+        from downloaders import pikpak_downloader
+        return web.json_response(await pikpak_downloader.login_status())
+
+    async def login_pikpak_test(self, request: web.Request):
+        """Log in with the saved account / password once (at most once per LOGIN_COOLDOWN)."""
+        from downloaders import pikpak_downloader
+        return web.json_response(await pikpak_downloader.login_status(password=True))
+
+    async def login_pikpak_account(self, request: web.Request):
+        from downloaders import pikpak_downloader
+        body = await _json_body(request)
+        try:
+            await asyncio.get_running_loop().run_in_executor(
+                None, pikpak_downloader.save_account, str(body.get('account') or ''), str(body.get('password') or ''))
+        except pikpak_downloader.PikPakError as e:
+            return web.json_response({'error': str(e)}, status=400)
+        except OSError as e:
+            return web.json_response({'error': f'無法寫入 .env：{e}'}, status=500)
+        logger.info('影片庫：PikPak 帳號密碼已' + ('更新' if body.get('account') else '清除'))
+        return web.json_response({'ok': True})
+
+    async def login_pikpak_firefox(self, request: web.Request):
+        from downloaders import pikpak_downloader
+        body = await _json_body(request)
+        try:
+            await asyncio.get_running_loop().run_in_executor(
+                None, pikpak_downloader.set_firefox_enabled, bool(body.get('on')))
+        except OSError as e:
+            return web.json_response({'error': f'無法寫入 .env：{e}'}, status=500)
+        return web.json_response({'ok': True})
+
+    async def login_pikpak_forget(self, request: web.Request):
+        from downloaders import pikpak_downloader
+        await asyncio.get_running_loop().run_in_executor(None, pikpak_downloader.forget_saved_login)
+        return web.json_response({'ok': True})
+
+    async def login_x(self, request: web.Request):
+        from downloaders import x_login
+        return web.json_response(await x_login.login_status())
+
     async def list_videos(self, request: web.Request):
         kind = request.query.get('kind', '')
         kind = kind if kind in ('video', 'photo') else ''
@@ -281,7 +338,7 @@ class LibraryServer:
 
     async def get_video(self, request: web.Request):
         data = self._detail_or_404(request.match_info['id'])
-        if data.get('error'):                     # broken file: say whether / how it can be downloaded again
+        if data.get('error') or data.get('damage'):   # broken file: say whether / how it can be downloaded again
             path = self.library.resolve(data['id'])
             plan, note = None, ''
             if path:

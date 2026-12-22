@@ -129,6 +129,8 @@ hiddenimports = [
     'downloaders.post_text',
     'downloaders.avple_downloader',
     'downloaders.pikpak_downloader',
+    'downloaders.firefox_profile',
+    'downloaders.x_login',
 
     # custom
     'imagehash',

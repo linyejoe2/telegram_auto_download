@@ -200,7 +200,8 @@ class Library:
         if entry.get('error') and entry.get('error_mtime') == mtime:
             return False            # failed before for this exact file: don't retry every scan
         return (not meta.get('info') or meta.get('info_mtime') != mtime or _old_info(entry) or not meta.get('shots')
-                or meta.get('shots_mtime') != mtime or not meta.get('source_checked'))
+                or meta.get('shots_mtime') != mtime or not meta.get('source_checked')
+                or (entry['kind'] == 'video' and 'damage' not in meta))   # checked once for videos from before 3.18.1
 
     def queue_refresh(self, vid: str, force_shots: bool = False):
         with self._lock:
@@ -220,14 +221,25 @@ class Library:
             info, shots = meta.get('info'), meta.get('shots')
             shots_ok = shots and meta.get('shots_mtime') == mtime and all(
                 os.path.exists(os.path.join(media.shots_dir(path), s)) for s in shots)
+            made_shots = False
+            damage = meta.get('damage', '')
             if kind == 'photo':
                 if force_shots or not shots_ok or not info or meta.get('info_mtime') != mtime:
                     info, shots = media.process_image(path)
+                damage = ''
             else:
                 if not info or meta.get('info_mtime') != mtime or 'rotation' not in info:
                     info = media.probe_info(path)
-                if force_shots or not shots_ok:
+                # older screenshots were placed by the container's length: one missing there may only mean a
+                # longer audio track, so a video from before 3.18.1 with gaps gets new ones before it's judged
+                gaps = bool(shots_ok and 'damage' not in meta and len(shots) < media.SHOT_COUNT
+                            and (info.get('duration') or 0) > 0)
+                if force_shots or not shots_ok or gaps:
                     shots = media.make_screenshots(path, info.get('duration') or 0)
+                    made_shots = not gaps       # announced only for new files, not the one-time check
+                if made_shots or 'damage' not in meta:
+                    # a screenshot needs the picture at that point: missing ones mean the file is cut / damaged
+                    damage = media.damage_of(path, info.get('duration') or 0, shots)
             source = None if meta.get('source_checked') else self._lookup_source(path)
 
             with self._lock:                     # merge: the user may have edited tags meanwhile
@@ -236,13 +248,24 @@ class Library:
                     return
                 self._sync_meta(entry)
                 current = entry['meta']
+                newly_damaged = bool(damage) and damage != current.get('damage')
                 current.update({'info': info, 'info_mtime': mtime, 'shots': shots, 'shots_mtime': mtime,
-                                'source_checked': True})
+                                'source_checked': True, 'damage': damage})
                 if source and not current.get('source'):
                     current['source'] = source
                 self._save(entry)
                 entry['error'] = None
-            if self.matching_ready and kind == 'video':
+                rel = entry['rel']
+            if damage and (newly_damaged or made_shots):
+                logger.warning(f"檔案不完整 {rel}: {damage}")
+                # a file that came in while running (a new download); not the one-time check of older files
+                if made_shots and self.matching_ready and self.on_grouped:
+                    try:
+                        self.on_grouped(f"⚠️ 檔案不完整：「{os.path.basename(rel)}」\n{damage}\n"
+                                        f"📁 {os.path.dirname(rel) or '/'}\n可以在影片庫打開這個項目按「⬇ 重新下載」")
+                    except Exception as e:
+                        logger.debug(f"檔案不完整通知失敗: {e}")
+            if self.matching_ready and kind == 'video' and not damage:
                 self._match_new(vid)
             self._changed()
         except Exception as e:
@@ -299,6 +322,7 @@ class Library:
             'cover': f"{MEDIA_URL}/{vid}/shots/{meta['shots'][0]}" if meta.get('shots') else None,
             'ready': bool(meta.get('info') and meta.get('shots')),
             'error': entry.get('error'),
+            'damage': meta.get('damage') or '',     # opens, but part of the picture can't be read (media.damage_of)
             'group': meta.get('group') or '',
         }
 
@@ -306,8 +330,8 @@ class Library:
         """(path, duration) of a video whose info is ready (hover preview clip), else None."""
         with self._lock:
             entry = self.entries.get(vid)
-            if not entry or entry['kind'] != 'video' or entry['meta'].get('error'):
-                return None
+            if not entry or entry['kind'] != 'video' or entry['meta'].get('error') or entry['meta'].get('damage'):
+                return None             # damaged: the pieces after the cut can't be read
             duration = (entry['meta'].get('info') or {}).get('duration') or 0
             if not duration or vid in self._pending:   # screenshots being made clear the shots folder
                 return None
@@ -548,8 +572,8 @@ class Library:
 
     def _signature(self, entry: dict):
         meta = entry['meta']
-        if not meta.get('shots') or not meta.get('info'):
-            return None
+        if not meta.get('shots') or not meta.get('info') or meta.get('damage'):
+            return None                 # damaged: its "last" screenshot isn't at 90 %, no fair comparison
         cached = self._sigs.get(entry['path'])
         if cached and cached[0] == meta.get('shots_mtime'):
             return cached[1]

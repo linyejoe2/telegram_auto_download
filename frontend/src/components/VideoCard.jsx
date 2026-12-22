@@ -11,7 +11,7 @@ const HOVER_DELAY = 1000
 export function useHoverPreview(video) {
   const [on, setOn] = useState(false)
   const timer = useRef(null)
-  const usable = video.kind !== 'photo' && video.ready && !video.error
+  const usable = video.kind !== 'photo' && video.ready && !video.error && !video.damage
   const stop = () => {
     clearTimeout(timer.current)
     setOn(false)
@@ -165,6 +165,19 @@ function itemProps(video, { onMenu, selecting, onSelect, dragIds }) {
   }
 }
 
+// a file that opens but whose picture can't be read past some point (cut off download, PikPak preview):
+// library/media.py damage_of(), the text says where
+export function DamageBadge({ video, className = '' }) {
+  return (
+    <span
+      title={video.damage}
+      className={`pointer-events-auto rounded-md bg-red-600/85 px-1.5 text-[11px] font-medium leading-5 text-white backdrop-blur-sm ${className}`}
+    >
+      ⚠ 檔案不完整
+    </span>
+  )
+}
+
 function placeholder(video) {
   if (video.error) return '⚠ 檔案不完整或無法讀取'
   if (video.ready) return video.kind === 'photo' ? '沒有縮圖' : '沒有截圖'
@@ -240,6 +253,9 @@ export default function VideoCard({ video, search, onMenu, selecting, selected, 
         </div>
       )}
       {preview.on && <PreviewVideo id={video.id} expand />}
+      {video.damage && (
+        <DamageBadge video={video} className={`absolute top-1.5 sm:top-2 ${selecting ? 'left-10' : 'left-1.5 sm:left-2'}`} />
+      )}
       {(length || video.versions > 1 || video.rating > 0) && (
         <div className="pointer-events-none absolute right-1.5 top-1.5 flex gap-1 text-[11px] font-medium leading-5 text-white sm:right-2 sm:top-2">
           {video.rating > 0 && <RatingBadge value={video.rating} className="rounded-md bg-black/55 px-1.5 backdrop-blur-sm" />}
@@ -336,6 +352,7 @@ export function VideoRow({ video, search, onMenu, selecting, selected, onSelect,
           {photo && <span className="mr-1" aria-label="圖片">🖼</span>}
           {video.title}
           {video.versions > 1 && <span className="ml-2 rounded bg-accent/30 px-1.5 py-0.5 text-[11px] font-normal">{video.versions} 個版本</span>}
+          {video.damage && <DamageBadge video={video} className="ml-2 align-[1px]" />}
           <RatingBadge value={video.rating} className="ml-2 text-xs font-normal text-neutral-300" />
         </p>
         <p className="truncate text-xs text-neutral-500" title={`${video.folder}/${video.file}`}>

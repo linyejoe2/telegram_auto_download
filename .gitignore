@@ -126,6 +126,7 @@ dmypy.json
 # Telegram session files
 *.session
 *.session-journal
+pikpak_session.json
 
 # Config files with API keys
 .env

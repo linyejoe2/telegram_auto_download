@@ -402,9 +402,11 @@ export default function VideoPage({ guard, onLogout }) {
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section className="min-w-0 space-y-4">
-          {video.error && (
+          {(video.error || video.damage) && (
             <div className="space-y-2 rounded-xl bg-red-950/50 p-4 text-sm ring-1 ring-red-500/30">
-              <p className="text-red-200">⚠ {photo ? '無法讀取這張圖片' : '無法產生截圖'}：{video.error}</p>
+              <p className="text-red-200">
+                {video.error ? `⚠ ${photo ? '無法讀取這張圖片' : '無法產生截圖'}：${video.error}` : `⚠ 檔案不完整：${video.damage}`}
+              </p>
               {video.redownload && <p className="text-xs text-neutral-400">{video.redownload.note}</p>}
               {redl?.text ? (
                 <p className={redl.ok ? 'text-emerald-300' : 'text-red-300'}>{redl.text}</p>

@@ -454,6 +454,15 @@ class TelegramMediaBot:
             await self._cancel_waiting_job(user_id, data[5:], query.message)
             return
 
+        if data.startswith("pk_stop:"):     # stop a PikPak download waiting for the daily allowance (v3.18.1)
+            from downloaders.pikpak_downloader import stop_waiting
+            if not stop_waiting(data[8:]):  # already finished: just drop the stale button
+                try:
+                    await query.message.edit_reply_markup(reply_markup=None)
+                except Exception:
+                    pass
+            return
+
         if data in ("xp_media", "xp_both", "xp_shot"):
             from downloaders.x_profile_downloader import XProfileDownloader
             await XProfileDownloader().on_mode_chosen(

@@ -15,6 +15,7 @@ const PAGES = [
   { path: '/classify', icon: '🗂', label: '分類器', hint: '把未分類的項目拖進系列、系列改名' },
   { path: '/people', icon: '👥', label: '人物', hint: '人臉資料庫：命名、合併，新影片自動加主演' },
   { path: '/recognition', icon: '🤖', label: 'AI 辨識', hint: '辨識主演 / 系列的進度與結果' },
+  { path: '/logins', icon: '🔑', label: '登入檢查', hint: 'PikPak、X 的登入狀態，PikPak 帳號密碼' },
   { path: '/settings', icon: '⚙', label: '設定', hint: '預設播放畫質、全螢幕、重新啟動 Bot / 程式' },
 ]
 

@@ -11,5 +11,5 @@ from .bot import TelegramMediaBot
 from .downloader import MediaDownloader
 from .monitor import DownloadMonitor
 
-__version__ = "3.18.0"
+__version__ = "3.20.0"
 __all__ = ["TelegramMediaBot", "MediaDownloader", "DownloadMonitor"]
