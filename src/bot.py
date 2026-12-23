@@ -454,7 +454,7 @@ class TelegramMediaBot:
             await self._cancel_waiting_job(user_id, data[5:], query.message)
             return
 
-        if data.startswith("pk_stop:"):     # stop a PikPak download waiting for the daily allowance (v3.18.1)
+        if data.startswith("pk_stop:"):     # stop a PikPak download waiting for the allowance / a login (v3.18.1)
             from downloaders.pikpak_downloader import stop_waiting
             if not stop_waiting(data[8:]):  # already finished: just drop the stale button
                 try:

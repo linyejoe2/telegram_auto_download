@@ -66,9 +66,6 @@ export const api = {
   restartApp: () => request('POST', `${API}/system/restart-app`),
   // 🔑 登入檢查: logins of the link downloaders (library/server.py /api/logins/*)
   pikpakLogin: () => request('GET', `${API}/logins/pikpak`),
-  pikpakPasswordTest: () => request('POST', `${API}/logins/pikpak/test`),
-  pikpakSaveAccount: (account, password) => request('POST', `${API}/logins/pikpak/account`, { account, password }),
-  pikpakFirefox: (on) => request('POST', `${API}/logins/pikpak/firefox`, { on }),
   pikpakForget: () => request('POST', `${API}/logins/pikpak/forget`),
   xLogin: () => request('GET', `${API}/logins/x`),
   // multi-select: { add_actors, remove_actors, series? } ('' clears 系列, leave it out to keep it)

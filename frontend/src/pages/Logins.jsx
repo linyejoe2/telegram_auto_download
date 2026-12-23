@@ -2,11 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import AppMenu from '../components/AppMenu.jsx'
 import { api, Unauthorized } from '../api.js'
 
-// 🔑 登入檢查: the logins the link downloaders borrow or keep (PikPak: Firefox's web login, saved tokens,
-// account / password in .env; X: Firefox cookies). Opening the page (or coming back to the browser tab after
-// RECHECK_AFTER s) checks every source live; the automatic check never logs in to PikPak with the password
-// (that is the 「用帳號密碼登入」 button, at most once per 10 minutes) so opening the page often can't get
-// the account held for review. Tokens / passwords never come back from the server.
+// 🔑 登入檢查: the logins the link downloaders borrow from Firefox (PikPak: Firefox's web login and the tokens
+// saved from it, v3.21.0: never an account / password; X: Firefox cookies). Opening the page (or coming back
+// to the browser tab after RECHECK_AFTER s) checks every source live. Tokens never come back from the server.
 
 const RECHECK_AFTER = 30 // s: coming back to the tab after this long checks again
 
@@ -55,17 +53,7 @@ function Row({ label, children }) {
   )
 }
 
-function Part({ title, children }) {
-  return (
-    <div className="space-y-2 border-t border-white/10 pt-3">
-      <h3 className="text-sm font-medium text-neutral-300">{title}</h3>
-      {children}
-    </div>
-  )
-}
-
-const VIA = { firefox: 'Firefox 的登入', saved: '儲存的登入', password: '帳號密碼' }
-const SOURCE = { firefox: '從 Firefox 的登入延續', password: '帳號密碼登入' }
+const VIA = { firefox: 'Firefox 的登入', saved: '儲存的登入' }
 
 function Status({ loading, ok, warn, text, error }) {
   if (loading) {
@@ -88,67 +76,30 @@ function Status({ loading, ok, warn, text, error }) {
 }
 
 function PikPak({ data, loading, error, reload, guard }) {
-  const [account, setAccount] = useState('')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState('')
+  const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState(null) // {ok, text}
-  const [test, setTest] = useState(null) // result of 用帳號密碼登入
 
-  async function run(name, fn, okText) {
-    setBusy(name)
+  async function forget() {
+    if (!window.confirm('清除儲存的 PikPak 登入？下次下載會重新讀 Firefox 的登入。')) return
+    setBusy(true)
     setMessage(null)
     try {
-      await fn()
-      if (okText) setMessage({ ok: true, text: okText })
-      return true
+      await api.pikpakForget()
+      setMessage({ ok: true, text: '已清除儲存的登入' })
+      reload()
     } catch (e) {
       if (e instanceof Unauthorized) guard(e)
       else setMessage({ ok: false, text: e.message })
-      return false
     } finally {
-      setBusy('')
+      setBusy(false)
     }
-  }
-
-  async function save(e) {
-    e.preventDefault()
-    if (await run('save', () => api.pikpakSaveAccount(account.trim(), password), '已儲存帳號密碼（寫入 .env，下次下載就會用）')) {
-      setAccount('')
-      setPassword('')
-      reload()
-    }
-  }
-
-  async function clear() {
-    if (!window.confirm('清除儲存在 .env 的 PikPak 帳號密碼？')) return
-    if (await run('clear', () => api.pikpakSaveAccount('', ''), '已清除帳號密碼')) reload()
-  }
-
-  async function passwordTest() {
-    if (!window.confirm('用帳號密碼登入 PikPak 一次？\n太常用密碼登入 PikPak 會暫停帳號（安全審查），所以 10 分鐘內只能試一次。')) return
-    setTest(null)
-    let result = null
-    if (await run('test', async () => (result = await api.pikpakPasswordTest()))) {
-      setTest(result.check)
-      reload(result)
-    }
-  }
-
-  async function toggleFirefox(on) {
-    if (await run('firefox', () => api.pikpakFirefox(on))) reload()
-  }
-
-  async function forget() {
-    if (!window.confirm('清除儲存的 PikPak 登入？下次下載會重新登入（先用 Firefox 的登入）。')) return
-    if (await run('forget', () => api.pikpakForget(), '已清除儲存的登入')) reload()
   }
 
   const check = data?.check
   const firefox = data?.firefox
-  const acc = data?.account
   const allowance = check?.allowance
   return (
-    <Card title="☁️ PikPak" subtitle="分享的影片沒有登入只能下載預覽的部分，登入後會轉存到你的雲端再下載完整檔案。">
+    <Card title="☁️ PikPak" subtitle="分享的影片沒有登入只能下載預覽的部分；用 Firefox 的 PikPak 登入，就會轉存到你的雲端再下載完整檔案。">
       {error ? (
         <Status ok={false} text="無法檢查" error={error} />
       ) : (
@@ -162,8 +113,8 @@ function PikPak({ data, loading, error, reload, guard }) {
       {check?.ok && (
         <div className="space-y-1">
           <Row label="雲端空間">
-            已用 {size(check.space.usage + check.space.trash)} / {size(check.space.limit)}
-            {check.space.trash > 0 && <span className="text-neutral-500">（垃圾桶 {size(check.space.trash)}）</span>}
+            已用 {size(check.space.usage)} / {size(check.space.limit)}
+            {check.space.trash > 0 && <span className="text-neutral-500">（含資源回收桶 {size(check.space.trash)}）</span>}
           </Row>
           {allowance && (
             <>
@@ -175,108 +126,41 @@ function PikPak({ data, loading, error, reload, guard }) {
       )}
 
       {data && (
-        <>
-          <Part title="1. Firefox 的登入">
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={!!firefox.enabled}
-                disabled={!!busy}
-                onChange={(e) => toggleFirefox(e.target.checked)}
-                className="accent-[var(--color-accent)]"
-              />
-              使用 Firefox 的 PikPak 登入（不用密碼，最不容易被 PikPak 擋）
-            </label>
-            {firefox.found ? (
-              <Row label="狀態">
-                <span className="text-emerald-400">Firefox 已登入 PikPak</span>
-                <span className="text-neutral-500">
-                  {' '}· {firefox.fresh ? `登入憑證 ${until(firefox.expires_at)}（Firefox 會自己更新）` : '登入憑證已過期，下載時會自動更新'} · 設定檔 {firefox.profile}
-                </span>
-              </Row>
-            ) : (
-              <Row label="狀態">
-                <span className="text-amber-300">{firefox.error}</span>
-              </Row>
-            )}
-          </Part>
-
-          <Part title="2. 儲存的登入">
-            {data.saved ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Row label="狀態">
-                  {SOURCE[data.saved.source] || data.saved.source} · {until(data.saved.expires_at)}（過期會自動更新）
-                </Row>
-                <button onClick={forget} disabled={!!busy} className="rounded-lg bg-neutral-800 px-2.5 py-1 text-xs hover:bg-neutral-700 disabled:opacity-40">
-                  清除儲存的登入
-                </button>
-              </div>
-            ) : (
-              <Row label="狀態">
-                <span className="text-neutral-400">沒有（Firefox 的登入過期或用密碼登入後會存在這台電腦的 pikpak_session.json）</span>
-              </Row>
-            )}
-          </Part>
-
-          <Part title="3. 帳號密碼（上面都不能用時才會用）">
-            <Row label="狀態">
-              {acc.set ? (
-                <>
-                  已設定 <span className="font-mono">{acc.account}</span>
-                  <button onClick={clear} disabled={!!busy} className="ml-2 rounded-lg bg-neutral-800 px-2.5 py-1 text-xs hover:bg-neutral-700 disabled:opacity-40">
-                    清除
-                  </button>
-                </>
-              ) : (
-                <span className="text-neutral-400">沒有設定</span>
-              )}
-            </Row>
-            <form onSubmit={save} className="flex flex-wrap gap-2" autoComplete="off">
-              <input
-                value={account}
-                onChange={(e) => setAccount(e.target.value)}
-                placeholder={acc.set ? '新的帳號（Email / 手機）' : '帳號（Email / 手機）'}
-                autoComplete="off"
-                className="min-w-0 flex-1 rounded-lg bg-neutral-800 px-3 py-1.5 text-sm outline-none ring-1 ring-white/10 focus:ring-accent"
-              />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="密碼"
-                autoComplete="new-password"
-                className="min-w-0 flex-1 rounded-lg bg-neutral-800 px-3 py-1.5 text-sm outline-none ring-1 ring-white/10 focus:ring-accent"
-              />
-              <button
-                type="submit"
-                disabled={!!busy || !account.trim() || !password}
-                className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-40"
-              >
-                {busy === 'save' ? '儲存中…' : '儲存'}
-              </button>
-            </form>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={passwordTest}
-                disabled={!!busy || !acc.set || acc.wait > 0}
-                className="rounded-lg bg-neutral-800 px-3 py-1.5 text-sm hover:bg-neutral-700 disabled:opacity-40"
-              >
-                {busy === 'test' ? '登入中…' : '🔐 用帳號密碼登入'}
-              </button>
-              <span className="text-xs text-neutral-500">
-                {acc.wait > 0 ? `${Math.ceil(acc.wait / 60)} 分鐘後才能再用密碼登入` : '打開這頁不會用密碼登入；按這個才會試一次（10 分鐘內最多一次）'}
+        <div className="space-y-1 border-t border-white/10 pt-3">
+          <Row label="Firefox">
+            {firefox.found && !firefox.fresh && !check?.ok ? (
+              <span className="text-amber-300">
+                PikPak 的登入已過期，用 Firefox 打開 mypikpak.com 重新登入<span className="text-neutral-500"> · 設定檔 {firefox.profile}</span>
               </span>
-            </div>
-            {test && (
-              <Status
-                ok={test.ok}
-                text={test.ok ? `帳號密碼登入成功${test.user ? ` · ${test.user}` : ''}` : '帳號密碼登入失敗'}
-                error={test.ok ? '' : test.error}
-              />
+            ) : firefox.found ? (
+              <>
+                <span className="text-emerald-400">已登入 PikPak</span>
+                <span className="text-neutral-500">
+                  {' '}· {firefox.fresh ? `登入憑證 ${until(firefox.expires_at)}（Firefox 會自己更新）` : '登入憑證已過期，下載時會自動換新的'} · 設定檔 {firefox.profile}
+                </span>
+              </>
+            ) : (
+              <span className="text-amber-300">{firefox.error}</span>
             )}
-            <p className="text-xs text-neutral-500">帳號密碼存在電腦上程式資料夾的 .env，不會顯示在網頁上。</p>
-          </Part>
-        </>
+          </Row>
+          <Row label="儲存的登入">
+            {data.saved ? (
+              <>
+                從 Firefox 的登入延續 · {until(data.saved.expires_at)}（過期會自動更新）
+                <button onClick={forget} disabled={busy} className="ml-2 rounded-lg bg-neutral-800 px-2.5 py-1 text-xs hover:bg-neutral-700 disabled:opacity-40">
+                  清除
+                </button>
+              </>
+            ) : (
+              <span className="text-neutral-400">沒有（Firefox 的登入過期時換到的新登入會存在這台電腦）</span>
+            )}
+          </Row>
+        </div>
+      )}
+      {!check?.ok && data && (
+        <p className="text-xs text-neutral-400">
+          登入方法：在跑這個程式的電腦上用 Firefox 打開 mypikpak.com 登入，再按右上角「↻ 重新檢查」。不會用帳號密碼登入（常用密碼登入會被 PikPak 暫停帳號）。
+        </p>
       )}
       {message && <p className={`text-sm ${message.ok ? 'text-emerald-400' : 'text-red-400'}`}>{message.text}</p>}
     </Card>
@@ -392,7 +276,7 @@ export default function Logins({ guard, onLogout }) {
         <AppMenu onLogout={onLogout} />
       </header>
       <p className="mb-6 rounded-lg bg-neutral-900 px-3 py-2 text-xs text-neutral-400 ring-1 ring-white/10">
-        需要登入的下載來源。打開這頁就會實際連線檢查一次；登入都是用電腦上的 Firefox（或儲存的帳號密碼），不是這個瀏覽器。
+        需要登入的下載來源。打開這頁就會實際連線檢查一次；登入都是用跑這個程式的電腦上的 Firefox，不是這個瀏覽器。
       </p>
       <PikPak data={pikpak.data} loading={pikpak.loading} error={pikpak.error} reload={loadPikpak} guard={guard} />
       <X data={x.data} loading={x.loading} error={x.error} />

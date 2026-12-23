@@ -20,13 +20,20 @@ a shorter Content-Length, ranges further on answer 416, the very end is served f
 result plays until the middle and then fails. Such files are reported as 只能預覽 and not downloaded, and
 every download is checked against the share's size: an incomplete file is never recorded.
 
-Logged in (v3.20.0: the PikPak web login of Firefox, saved tokens, or PIKPAK_ACCOUNT / PIKPAK_PASSWORD in
-.env as the last resort, see ShareClient._sign_in(); checked on the web library's 🔑 登入檢查 page via
-login_status()) such files are saved into the account's drive one at a time,
-downloaded whole from there and deleted (trash, then the trash emptied). Before each one the account's
+Logged in (v3.21.0: only the PikPak web login of Firefox and the tokens saved from it, never a password,
+see ShareClient._sign_in(); checked on the web library's 🔑 登入檢查 page via login_status()) such files are saved into the account's drive one at a time,
+downloaded whole from there and deleted for good (v3.21.0: files:batchDelete only, waiting for its task;
+trash + delete right after each other left copies in the trash; when the space is short the trash is
+emptied once per download, see empty_trash()). Before each one the account's
 download allowance is read (/vip/v1/quantity/list?type=transfer; free: 20 GB a day, 4 TB a month); when it
 doesn't cover the file the download waits, asks again every QUOTA_POLL s and goes on by itself (the
 status message has 「⏹ 停止等待」, bot callback pk_stop:<token> -> stop_waiting()).
+v3.20.1: a login that stops working during a download (Firefox's 2-hour access token: Firefox refreshes it
+itself and the old refresh token stops working) is replaced by reading Firefox's login again first; when no
+login works the account part waits (wait_for_login(), every LOGIN_POLL s, same 「⏹ 停止等待」) instead of
+reporting the rest as preview-only. save() reuses a copy an earlier attempt left in the drive (all pages of
+the folder, 「name(1)」 names) and clean_pending(files) deletes every copy of the share's files in the folders
+copies went to (pikpak_pending.json `folders`), so leftovers no longer fill the 6 GB drive.
 
 Flow (same as the other link downloaders):
   1. start_flow() — list the share (videos / photos, sub folders included), show the folder keyboard
@@ -78,13 +85,15 @@ USER_API = 'https://user.mypikpak.net'
 CLIENT_SECRET = 'dbw2OtmVEeuUvIptb1Coyg'   # PikPak web client (alist / PikPakAPI)
 AUTH_EXPIRED = (16, 4121, 4122)            # access token expired / invalid: log in again
 PIKPAK_ORIGIN = 'https://mypikpak.com'     # Firefox keeps the web login in this site's localStorage
-LOGIN_METHODS = ('firefox', 'saved', 'password')
-LOGIN_COOLDOWN = 600                       # s between password logins (logging in often got the account held)
 
 # logged-in downloads (free account: 6 GB drive, 20 GB download a day, 4 TB a month)
 ACCOUNT_MAX_FILE = int(5.8 * 1024 ** 3)    # bigger files are skipped (a free drive holds 6 GB)
 RESTORE_WAIT = 180                         # seconds to wait for a saved copy to show up in the drive
-QUOTA_POLL = 300                           # allowance used up: ask PikPak again every 5 minutes, then go on
+RESTORE_WAIT_PER_GB = 60                   # + this much per GB (a big copy may take longer)
+RESTORE_WAIT_MAX = 900
+TASK_WAIT = 60                             # seconds to wait for a delete / empty-trash task PikPak runs afterwards
+QUOTA_POLL = 300                          # allowance used up: ask PikPak again every 5 minutes, then go on
+LOGIN_POLL = 300                           # login lost during a download: try to log in again every 5 minutes
 QUOTA_POLL_FAILURES = 12                   # give up after this many failed checks in a row (an hour)
 PENDING_FILE = 'pikpak_pending.json'       # <downloads>/.tad: copies in the drive not deleted yet
 SESSION_FILE = 'pikpak_session.json'       # <app dir>, per PC like the Telethon session: login tokens
@@ -102,6 +111,10 @@ _SHARE_RE = re.compile(r'https?://(www\.)?mypikpak\.(com|net)/s/(?P<id>[\w-]+)',
 
 class PikPakError(Exception):
     """A readable reason the share can't be read (shown to the user)."""
+
+
+class LoginError(PikPakError):
+    """The PikPak account login failed or stopped working (the reason is readable)."""
 
 
 class NoRetry(PikPakError):
@@ -122,12 +135,13 @@ class PreviewOnly(NoRetry):
         self.group = PREVIEW_REASON
 
 
-LOGIN_HINT = '在 Firefox 登入 mypikpak.com，或在影片庫的「🔑 登入檢查」頁設定 PikPak 帳號密碼'
+LOGIN_HINT = '用 Firefox 打開 mypikpak.com 登入（影片庫的「🔑 登入檢查」頁可以確認）'
 PREVIEW_REASON = ('只開放預覽、沒有下載（PikPak 沒有登入只給前面一部分，下載了也會播到一半就壞掉；'
                   f'{LOGIN_HINT}，就能用帳號下載完整檔案）')
 TOO_BIG_REASON = '超過 5.8 GB、沒有下載（免費帳號的 PikPak 雲端只有 6 GB）'
 NO_SPACE_REASON = 'PikPak 雲端空間不夠、沒有下載'
 QUOTA_STOPPED_REASON = '停止等待 PikPak 下載額度、沒有下載（再傳一次連結會接著下載）'
+LOGIN_STOPPED_REASON = '停止等待 PikPak 登入、沒有下載（登入後再傳一次連結會接著下載）'
 
 # downloads waiting for the allowance: token -> Event set by the bot's 「⏹ 停止等待」 button (pk_stop:<token>)
 _quota_waits = {}
@@ -180,17 +194,6 @@ def _media_kind(name: str) -> str:
     return 'video' if is_video(name) else 'photo' if is_image(name) else ''
 
 
-def account_credentials():
-    """(account, password) from .env PIKPAK_ACCOUNT / PIKPAK_PASSWORD, or None."""
-    user, pwd = os.environ.get('PIKPAK_ACCOUNT', '').strip(), os.environ.get('PIKPAK_PASSWORD', '')
-    return (user, pwd) if user and pwd else None
-
-
-def firefox_enabled() -> bool:
-    """Use the PikPak login of Firefox (.env PIKPAK_FIREFOX, default on; 0 = off)."""
-    return os.environ.get('PIKPAK_FIREFOX', '1').strip() != '0'
-
-
 def _timestamp(value) -> float:
     """expires_at of Firefox's credentials: ISO text ('2026-12-22T12:18:21.041Z') or a number (s / ms)."""
     if isinstance(value, (int, float)):
@@ -236,15 +239,14 @@ class ShareClient:
     Use as `async with ShareClient(share_id, pwd, login=True) as c:`; a failed login leaves the client
     anonymous with the reason in `account_error`."""
 
-    def __init__(self, share_id: str, pass_code: str = '', login: bool = False, methods=LOGIN_METHODS):
+    def __init__(self, share_id: str, pass_code: str = '', login: bool = False):
         self.share_id = share_id
         self.pass_code = pass_code
         self.pass_token = ''
         self.login = login
-        self.methods = methods      # which of LOGIN_METHODS _sign_in() may use
         self.account_error = ''
-        self.source = ''            # where the tokens come from: 'firefox' / 'password'
-        self.via = ''               # how this client got them: 'firefox' / 'saved' / 'password'
+        self.source = ''            # where the tokens come from: always 'firefox' (v3.21.0)
+        self.via = ''               # how this client got them: 'firefox' / 'saved'
         # replaced by the login's own device id (tokens belong to a device; a new one may have to be verified)
         self.device = _md5(share_id + uuid.uuid4().hex)
         self.captcha = ''           # anonymous calls (the share)
@@ -253,6 +255,7 @@ class ShareClient:
         self.refresh_token = ''
         self.user_id = ''
         self.expires_at = 0.0
+        self.dead = set()           # access tokens PikPak refused: not used again
         self.session = None
 
     @property
@@ -315,30 +318,29 @@ class ShareClient:
         self.user_id = data.get('user_id') or ''
         self.expires_at = float(data.get('expires_at') or 0)
         self.source, self.via = source, via
-        creds = account_credentials()
-        self.device = data.get('device') or (_md5(creds[0] + creds[1]) if creds else self.device)
+        self.device = data.get('device') or self.device
 
     async def _sign_in(self):
-        """Log in without the password whenever possible (logging in again and again got the account held
-        for review by PikPak), in this order (only the `methods` given):
+        """Log in with Firefox's PikPak login only (v3.21.0: no password, logging in with it got the account
+        held for review by PikPak), in this order:
           1. Firefox's login while its access token is fresh (used as is: Firefox refreshes it itself)
           2. the tokens saved in pikpak_session.json (refreshed when old)
           3. Firefox's refresh token when its access token is old (the new tokens are saved and used from
              then on; Firefox may have to log in again the next time mypikpak.com is opened there)
-          4. the password from .env (at most once per LOGIN_COOLDOWN)."""
+        Access tokens PikPak already refused (self.dead) are skipped. Raises LoginError."""
         errors, ff = [], None
-        if 'firefox' in self.methods and firefox_enabled():
-            try:
-                ff = await asyncio.get_running_loop().run_in_executor(None, firefox_login)
-            except PikPakError as e:
-                errors.append(f'Firefox：{e}')
-            if ff and ff['access_token'] and time.time() < ff['expires_at'] - 300:
-                self._take(ff, 'firefox', 'firefox')
-                return
-        saved = _session_load() if 'saved' in self.methods else {}
+        try:
+            ff = await asyncio.get_running_loop().run_in_executor(None, firefox_login)
+        except PikPakError as e:
+            errors.append(f'Firefox：{e}')
+        if (ff and ff['access_token'] and ff['access_token'] not in self.dead
+                and time.time() < ff['expires_at'] - 300):
+            self._take(ff, 'firefox', 'firefox')
+            return
+        saved = _session_load()
         if saved:
             self._take(saved, saved['source'], 'saved')
-            if time.time() < self.expires_at - 300:
+            if self.token not in self.dead and time.time() < self.expires_at - 300:
                 return
             try:
                 await self._refresh()
@@ -353,19 +355,21 @@ class ShareClient:
             except PikPakError as e:
                 errors.append(f'Firefox 的 PikPak 登入已過期（{e}），用 Firefox 打開 mypikpak.com 重新登入')
         self.token = ''
-        if 'password' in self.methods and account_credentials():
-            await self._login()
-            return
-        raise PikPakError('；'.join(errors) or f'沒有可用的 PikPak 登入（{LOGIN_HINT}）')
+        self.account_error = '；'.join(errors) or f'沒有可用的 PikPak 登入（{LOGIN_HINT}）'
+        raise LoginError(self.account_error)
 
     async def _relogin(self):
-        """The access token stopped working during a download: refresh it, else log in with the password."""
-        try:
-            await self._refresh()
-        except PikPakError:
-            if 'password' not in self.methods or not account_credentials():
-                raise
-            await self._login()
+        """The access token stopped working during a download: log in again the same way (Firefox has
+        usually refreshed its own login by then: read it again first), never with the refused token."""
+        if self.token:
+            self.dead.add(self.token)
+        await self._sign_in()
+
+    async def relogin(self):
+        """Log in again after the login stopped working (raises LoginError while it can't)."""
+        await self._relogin()
+        self.account_error = ''
+        self.captcha_auth = ''          # was for the old login: a new one is asked for (as after _sign_in)
 
     async def _refresh(self):
         if not self.refresh_token:
@@ -387,44 +391,8 @@ class ShareClient:
         self.token, self.refresh_token = data['access_token'], data.get('refresh_token') or self.refresh_token
         self.user_id = data.get('sub') or self.user_id
         self.expires_at = time.time() + int(data.get('expires_in') or 3600)
-        creds = account_credentials()
-        _session_save({'source': self.source,
-                       'account': _account_key(creds) if self.source == 'password' and creds else '',
-                       'device': self.device, 'access_token': self.token, 'refresh_token': self.refresh_token,
+        _session_save({'source': self.source, 'device': self.device, 'access_token': self.token, 'refresh_token': self.refresh_token,
                        'user_id': self.user_id, 'expires_at': self.expires_at})
-
-    async def _login(self):
-        user, pwd = account_credentials()
-        wait = password_login_wait()
-        if wait:
-            raise PikPakError(f'{LOGIN_COOLDOWN // 60} 分鐘內只用密碼登入一次（太常登入 PikPak 會暫停帳號），'
-                              f'請 {math.ceil(wait / 60)} 分鐘後再試')
-        _session_update(password_login_at=time.time())     # counts attempts, not only successes
-        meta = ({'email': user} if '@' in user else
-                {'phone_number': user} if re.fullmatch(r'\+?\d{11,18}', user) else {'username': user})
-        self.token = ''
-        self.source = self.via = 'password'
-        self.device = _md5(user + pwd)          # the same device id for an account every time
-        await self._refresh_captcha('POST:/v1/auth/signin', meta, auth=True)
-        try:
-            async with self.session.post(USER_API + '/v1/auth/signin', params={'client_id': CLIENT_ID},
-                                         json={'captcha_token': self.captcha_auth, 'client_id': CLIENT_ID,
-                                               'client_secret': CLIENT_SECRET, 'username': user, 'password': pwd},
-                                         headers=self._headers(True)) as r:
-                data = await r.json(content_type=None)
-        except Exception as e:
-            raise PikPakError(f'無法連線到 PikPak：{e}')
-        if not data.get('access_token'):
-            error, text = data.get('error') or '', data.get('error_description') or ''
-            if 'review' in text or 'review' in error:
-                reason = 'PikPak 暫時擋下這個帳號的登入（安全審查），請先用瀏覽器登入 mypikpak.com 一次，或過一陣子再試'
-            elif 'password' in error or 'account' in error:
-                reason = '帳號或密碼錯誤'
-            else:     # (the description may contain the e-mail address: not shown)
-                reason = error or f'HTTP {r.status}'
-            raise PikPakError(f'PikPak 帳號登入失敗：{reason}')
-        self._took_tokens(data)
-        logger.info('PikPak 帳號已登入')
 
     async def _call(self, method: str, path: str, params: dict = None, body: dict = None,
                     fresh_captcha: bool = False, auth: bool = False) -> dict:
@@ -444,7 +412,9 @@ class ShareClient:
             if code == 9:                       # captcha token expired
                 await self._refresh_captcha(f'{method}:{path}', auth=auth)
                 continue
-            if auth and code in AUTH_EXPIRED and self.login and not relogged:
+            if auth and code in AUTH_EXPIRED:
+                if not self.login or relogged:
+                    raise LoginError(f'PikPak 不接受這個登入（{data.get("error") or code}）')
                 relogged = True
                 await self._relogin()
                 await self._refresh_captcha(f'{method}:{path}', auth=True)
@@ -560,28 +530,94 @@ class ShareClient:
         return out
 
     async def space_left(self) -> int:
+        """Free space of the drive: limit - usage (usage counts the trash too; usage_in_trash is not
+        reliable, rclone ignores it as well, and subtracting it again counted the trash twice)."""
         quota = (await self._call('GET', '/drive/v1/about', auth=True)).get('quota') or {}
         if quota.get('is_unlimited'):
             return 1 << 62
-        return int(quota.get('limit') or 0) - int(quota.get('usage') or 0) - int(quota.get('usage_in_trash') or 0)
+        return int(quota.get('limit') or 0) - int(quota.get('usage') or 0)
+
+    async def _wait_task(self, data: dict, what: str):
+        """Deleting files and emptying the trash are tasks PikPak runs after answering: wait until the task
+        is done, so the space is really free before the next file is saved."""
+        task = (data or {}).get('task_id')
+        if not task:
+            return
+        delay, deadline = 0.5, time.time() + TASK_WAIT
+        while time.time() < deadline:
+            try:
+                info = await self._call('GET', f'/drive/v1/tasks/{task}', auth=True)
+            except LoginError:
+                raise
+            except PikPakError as e:
+                logger.debug(f'PikPak：讀不到{what}的進度: {e}')
+                return
+            phase = info.get('phase') or ''
+            if phase == 'PHASE_TYPE_ERROR':
+                raise PikPakError(f'PikPak {what}失敗（{info.get("message") or phase}）')
+            if phase in ('', 'PHASE_TYPE_COMPLETE'):
+                return
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 5)
+        logger.warning(f'PikPak：{what}等了 {TASK_WAIT} 秒還沒完成')
+
+    async def empty_trash(self):
+        """Delete everything in the drive's trash for good. Files deleted on the PikPak site (or left there
+        by versions before 3.21.0, which trashed a copy and then deleted it while the trash task was still
+        running) stay in the trash and keep taking the drive's space."""
+        data = await self._call('PATCH', '/drive/v1/files/trash:empty', fresh_captcha=True, auth=True)
+        await self._wait_task(data, '清空資源回收桶')
+
+    async def drive_files(self, folder: str) -> list:
+        """Every entry (not trashed) of a folder of the account's drive, all pages."""
+        files, page = [], ''
+        while True:
+            params = {'parent_id': folder, 'limit': '100', 'thumbnail_size': 'SIZE_SMALL',
+                      'filters': json.dumps({'trashed': {'eq': False}})}
+            if page:
+                params['page_token'] = page
+            data = await self._call('GET', '/drive/v1/files', params, auth=True)
+            files += data.get('files') or []
+            page = data.get('next_page_token') or ''
+            if not page or len(files) >= MAX_FILES:
+                return files
 
     async def save(self, file_id: str, name: str, size: int) -> str:
         """Save one file of the share into the drive (PikPak puts it in "Pack From Shared");
-        returns the id of the copy once it is there."""
-        data = await self._call('POST', '/drive/v1/share/restore',
-                                body={'share_id': self.share_id, 'pass_code_token': self.pass_token,
-                                      'file_ids': [file_id]}, fresh_captcha=True, auth=True)
-        folder = data.get('file_id') or ''
-        deadline = time.time() + RESTORE_WAIT
+        returns the id of the copy once it is there. A copy an earlier attempt left there is used
+        instead of saving the file again (each extra copy takes drive space)."""
+        folders = _pending_folders()
+        copies = []
+        for folder in folders:
+            try:
+                copies = [f for f in await self.drive_files(folder) if _is_copy(f, name, size)]
+            except LoginError:
+                raise
+            except PikPakError:
+                continue
+            if copies:
+                break
+        done = [f for f in copies if f.get('phase') == 'PHASE_TYPE_COMPLETE']
+        if done:
+            copy = max(done, key=lambda f: f.get('created_time') or '')
+            _pending_add(copy['id'])
+            logger.info(f'PikPak：沿用雲端裡已有的 {name}')
+            return copy['id']
+        if copies:          # still being copied (an earlier attempt): wait for it
+            folder = copies[0].get('parent_id') or folder
+        else:
+            data = await self._call('POST', '/drive/v1/share/restore',
+                                    body={'share_id': self.share_id, 'pass_code_token': self.pass_token,
+                                          'file_ids': [file_id]}, fresh_captcha=True, auth=True)
+            folder = data.get('file_id') or ''
+            _pending_add_folder(folder)
+        deadline = time.time() + min(RESTORE_WAIT + size / 1024 ** 3 * RESTORE_WAIT_PER_GB, RESTORE_WAIT_MAX)
         while time.time() < deadline:
             await asyncio.sleep(2)
-            listing = await self._call('GET', '/drive/v1/files', {
-                'parent_id': folder, 'limit': '100', 'thumbnail_size': 'SIZE_SMALL',
-                'filters': json.dumps({'trashed': {'eq': False}, 'phase': {'eq': 'PHASE_TYPE_COMPLETE'}})}, auth=True)
-            copies = [f for f in listing.get('files') or []
-                      if f.get('name') == name and int(f.get('size') or 0) == size]
-            if copies:
-                copy = max(copies, key=lambda f: f.get('created_time') or '')
+            done = [f for f in await self.drive_files(folder)
+                    if _is_copy(f, name, size) and f.get('phase') == 'PHASE_TYPE_COMPLETE']
+            if done:
+                copy = max(done, key=lambda f: f.get('created_time') or '')
                 _pending_add(copy['id'])
                 return copy['id']
         raise PikPakError('轉存到 PikPak 雲端後一直找不到檔案')
@@ -594,23 +630,87 @@ class ShareClient:
             raise PikPakError('PikPak 沒有給雲端檔案的下載網址')
         return url
 
+    async def _gone(self, own_id: str) -> bool:
+        """The drive no longer has this file (deleted elsewhere): nothing left to delete."""
+        try:
+            await self._call('GET', f'/drive/v1/files/{own_id}', {'thumbnail_size': 'SIZE_SMALL'}, auth=True)
+        except LoginError:
+            raise
+        except PikPakError as e:
+            text = str(e).lower()
+            return 'not_found' in text or 'not found' in text or 'not exist' in text or '不存在' in text
+        return False
+
     async def discard(self, own_ids: list):
-        """Move the copies to the trash, then delete them from the trash, so the space is free again."""
+        """Delete the copies for good (not into the trash, which keeps taking space) and wait until PikPak
+        has done it."""
         if not own_ids:
             return
-        await self._call('POST', '/drive/v1/files:batchTrash', body={'ids': own_ids}, fresh_captcha=True, auth=True)
-        await self._call('POST', '/drive/v1/files:batchDelete', body={'ids': own_ids}, fresh_captcha=True, auth=True)
+        try:
+            data = await self._call('POST', '/drive/v1/files:batchDelete', body={'ids': own_ids},
+                                    fresh_captcha=True, auth=True)
+            await self._wait_task(data, '刪除雲端檔案')
+        except LoginError:
+            raise
+        except PikPakError:
+            if len(own_ids) == 1:
+                if not await self._gone(own_ids[0]):
+                    raise
+            else:       # one id that is already gone must not keep the others in the drive
+                failed = []
+                for one in own_ids:
+                    try:
+                        await self.discard([one])
+                    except LoginError:
+                        raise
+                    except PikPakError as e:
+                        failed.append(str(e))
+                if failed:
+                    raise PikPakError(f'{len(failed)} 個雲端檔案刪除失敗（{failed[0]}）')
+                return
         _pending_remove(own_ids)
 
-    async def clean_pending(self):
-        """Delete copies an interrupted download left in the drive (ids in .tad/pikpak_pending.json)."""
+    async def clean_pending(self, files: list = None):
+        """Delete copies an interrupted download left in the drive (ids in .tad/pikpak_pending.json). With
+        the share's `files`, also every copy of one of them in the folders saved copies went to (a copy
+        that showed up after save() gave up waiting was never recorded and kept taking space)."""
         ids = _pending_load()
+        if files:
+            sizes = {}
+            for f in files:
+                sizes.setdefault(f['size'], []).append(f['name'])
+            folders, known = _pending_folders(), True
+            if not folders:     # (pending files from before 3.20.1 don't know the folder) the top level + its folders
+                known = False
+                try:
+                    top = await self.drive_files('')
+                except LoginError:
+                    raise
+                except PikPakError as e:
+                    logger.debug(f'PikPak：讀不到雲端的資料夾: {e}')
+                    top = []
+                folders = ([''] if top else []) + [d['id'] for d in top if d.get('kind') == FOLDER_KIND and d.get('id')][:20]
+            for folder in folders:
+                try:
+                    found = await self.drive_files(folder)
+                except LoginError:
+                    raise
+                except PikPakError as e:
+                    logger.debug(f'PikPak：讀不到雲端資料夾 {folder}: {e}')
+                    continue
+                copies = [d['id'] for d in found if d.get('id') and d['id'] not in ids and
+                          any(_is_copy(d, name, int(d.get('size') or 0)) for name in sizes.get(int(d.get('size') or 0), []))]
+                if copies and not known and folder:
+                    _pending_add_folder(folder)
+                ids += copies
         if ids:
             try:
                 await self.discard(ids)
-                logger.info(f'PikPak：清掉上次留在雲端的 {len(ids)} 個檔案')
+                logger.info(f'PikPak：清掉留在雲端的 {len(ids)} 個檔案')
+            except LoginError:
+                raise
             except PikPakError as e:
-                logger.warning(f'PikPak：清除上次留在雲端的檔案失敗: {e}')
+                logger.warning(f'PikPak：清除留在雲端的檔案失敗: {e}')
 
 
 def _session_path() -> str:
@@ -618,12 +718,8 @@ def _session_path() -> str:
     return os.path.join(get_app_dir(), SESSION_FILE)
 
 
-def _account_key(account) -> str:
-    return _md5('pikpak:' + account[0].lower())      # changing the account in .env ignores the old tokens
-
-
-# pikpak_session.json: {source 'firefox' | 'password', account (md5 key, password logins only), device,
-# access_token, refresh_token, user_id, expires_at, password_login_at (last password login attempt)}
+# pikpak_session.json: {source 'firefox', device, access_token, refresh_token, user_id, expires_at}
+# (3.20.x also wrote `account` / `password_login_at` and password logins: dropped / ignored)
 TOKEN_KEYS = ('source', 'account', 'device', 'access_token', 'refresh_token', 'user_id', 'expires_at')
 
 
@@ -648,16 +744,12 @@ def _session_write(data: dict):
 
 
 def _session_load() -> dict:
-    """The saved tokens when they may be used: a chain started from Firefox's login (while Firefox logins
-    are on) or a password login of the account now in .env. {} otherwise."""
+    """The saved tokens of a chain started from Firefox's login, {} otherwise (a password login saved by
+    3.20.x or older is not used)."""
     data = _session_raw()
-    if not (data.get('access_token') or data.get('refresh_token')):
+    if not (data.get('access_token') or data.get('refresh_token')) or data.get('source') != 'firefox':
         return {}
-    source = data.get('source') or 'password'          # files from before 3.20.0 are password logins
-    if source == 'firefox':
-        return dict(data, source=source) if firefox_enabled() else {}
-    creds = account_credentials()
-    return dict(data, source='password') if creds and data.get('account') == _account_key(creds) else {}
+    return data
 
 
 def _session_save(tokens: dict):
@@ -665,22 +757,9 @@ def _session_save(tokens: dict):
     _session_write({**data, **tokens})
 
 
-def _session_update(**fields):
-    _session_write({**_session_raw(), **fields})
-
-
 def forget_saved_login():
-    """Drop the saved tokens (the next download logs in again: Firefox first)."""
-    _session_write({k: v for k, v in _session_raw().items() if k not in TOKEN_KEYS})
-
-
-def password_login_wait() -> float:
-    """Seconds before the password may be used to log in again (0 = now)."""
-    try:
-        last = float(_session_raw().get('password_login_at') or 0)
-    except (TypeError, ValueError):
-        last = 0
-    return max(0.0, LOGIN_COOLDOWN - (time.time() - last))
+    """Drop the saved tokens (the next download takes Firefox's login again)."""
+    _session_write({k: v for k, v in _session_raw().items() if k not in TOKEN_KEYS + ('password_login_at',)})
 
 
 # ─── web library 🔑 登入檢查 (library/server.py /api/logins/pikpak) ──────────────
@@ -699,14 +778,11 @@ def _finite(value):
     return None if value == float('inf') else value
 
 
-async def check_login(password: bool = False) -> dict:
-    """Log in the way a download would and read the account: {ok, via, user, space, allowance} or
-    {ok: False, error}. Without `password` only Firefox's login and the saved tokens are tried (opening the
-    page again and again must not log in with the password); with it only the password is tried."""
+async def check_login() -> dict:
+    """Log in the way a download would (Firefox's login, else the saved tokens) and read the account:
+    {ok, via, user, space, allowance} or {ok: False, error}."""
     import aiohttp
-    if password and not account_credentials():
-        return {'ok': False, 'error': '還沒有設定 PikPak 帳號密碼'}
-    c = ShareClient('', methods=('password',) if password else ('firefox', 'saved'))
+    c = ShareClient('')
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as c.session:
             await c._sign_in()
@@ -730,44 +806,21 @@ async def check_login(password: bool = False) -> dict:
             'allowance': {k: _finite(v) for k, v in allowance.items()}}
 
 
-async def login_status(password: bool = False) -> dict:
-    """Everything the 登入檢查 page shows about PikPak; never contains a token or the password."""
-    firefox = {'enabled': firefox_enabled(), 'found': False}
+async def login_status() -> dict:
+    """Everything the 登入檢查 page shows about PikPak; never contains a token."""
+    firefox = {'found': False}
     try:
         info = await asyncio.get_running_loop().run_in_executor(None, firefox_login)
         firefox.update(found=True, profile=info['profile'], expires_at=info['expires_at'],
                        fresh=time.time() < info['expires_at'] - 300)
     except PikPakError as e:
         firefox['error'] = str(e)
-    creds = account_credentials()
     saved = _session_load()
     return {
         'firefox': firefox,
-        'account': {'set': bool(creds), 'account': mask_account(creds[0]) if creds else '',
-                    'wait': math.ceil(password_login_wait())},
-        'saved': {'source': saved['source'], 'expires_at': float(saved.get('expires_at') or 0)} if saved else None,
-        'check': await check_login(password),
-        'cooldown': LOGIN_COOLDOWN,
+        'saved': {'expires_at': float(saved.get('expires_at') or 0)} if saved else None,
+        'check': await check_login(),
     }
-
-
-def save_account(account: str, password: str) -> None:
-    """Store the account / password in .env ('' account = remove both). Raises PikPakError when invalid."""
-    from config.config import save_env_values
-    account, password = (account or '').strip(), password or ''
-    if not account:
-        save_env_values({'PIKPAK_ACCOUNT': None, 'PIKPAK_PASSWORD': None})
-        return
-    if not password:
-        raise PikPakError('請輸入密碼')
-    if len(account) > 200 or len(password) > 200 or any(ch in account + password for ch in '\r\n'):
-        raise PikPakError('帳號或密碼的格式不對')
-    save_env_values({'PIKPAK_ACCOUNT': account, 'PIKPAK_PASSWORD': password})
-
-
-def set_firefox_enabled(on: bool) -> None:
-    from config.config import save_env_values
-    save_env_values({'PIKPAK_FIREFOX': None if on else '0'})
 
 
 def _pending_path() -> str:
@@ -775,21 +828,40 @@ def _pending_path() -> str:
     return os.path.join(get_data_dir(), PENDING_FILE)
 
 
-def _pending_load() -> list:
+# pikpak_pending.json: {version 2, ids: [copies not deleted yet], folders: [drive folders saved copies went to]}
+MAX_PENDING_FOLDERS = 10
+
+
+def _pending_raw() -> dict:
     try:
         with open(_pending_path(), encoding='utf-8') as f:
-            return [str(i) for i in json.load(f).get('ids') or []]
-    except (OSError, ValueError, AttributeError):
-        return []
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
-def _pending_save(ids: list):
+def _pending_load() -> list:
+    return [str(i) for i in _pending_raw().get('ids') or []]
+
+
+def _pending_folders() -> list:
+    return [str(i) for i in _pending_raw().get('folders') or []]
+
+
+def _pending_write(ids: list = None, folders: list = None):
+    data = _pending_raw()
     path = _pending_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump({'version': 1, 'ids': ids}, f)
+        json.dump({'version': 2, 'ids': ids if ids is not None else data.get('ids') or [],
+                   'folders': folders if folders is not None else data.get('folders') or []}, f)
     os.replace(tmp, path)
+
+
+def _pending_save(ids: list):
+    _pending_write(ids=ids)
 
 
 def _pending_add(own_id: str):
@@ -801,6 +873,24 @@ def _pending_add(own_id: str):
 def _pending_remove(own_ids: list):
     ids = [i for i in _pending_load() if i not in own_ids]
     _pending_save(ids)
+
+
+def _pending_add_folder(folder: str):
+    folders = _pending_folders()
+    if folder not in folders:
+        _pending_write(folders=([folder] + folders)[:MAX_PENDING_FOLDERS])
+
+
+def _is_copy(entry: dict, name: str, size: int) -> bool:
+    """A file of the drive is a saved copy of the share's file `name` / `size` (PikPak may add 「(1)」 to the
+    name when the folder already has one)."""
+    if entry.get('kind') == FOLDER_KIND or int(entry.get('size') or 0) != size:
+        return False
+    got = entry.get('name') or ''
+    if got == name:
+        return True
+    stem, ext = os.path.splitext(name)
+    return re.fullmatch(re.escape(stem) + r'\s*[(（]\d+[)）]' + re.escape(ext), got) is not None
 
 def _summary(files: list) -> dict:
     videos = [f for f in files if _media_kind(f['name']) == 'video']
@@ -898,7 +988,7 @@ class PikPakDownloader:
         start = time.time()
         stats = {'bytes': 0, 'done': 0, 'skipped': 0, 'failed': [], 'not': {}}   # not: reason -> names
         # out: stop using the account (reason), skip the rest; wait: the allowance is used up, text while waiting
-        account = {'lock': asyncio.Lock(), 'out': '', 'wait': ''}
+        account = {'lock': asyncio.Lock(), 'out': '', 'wait': '', 'login': False, 'trash_emptied': False}
         token = uuid.uuid4().hex[:12]
         stop_wait = asyncio.Event()
         _quota_waits[token] = stop_wait
@@ -906,15 +996,21 @@ class PikPakDownloader:
         try:
             async with ShareClient(share_id, _query(url, 'pwd'), login=True) as client:
                 await _safe_edit(processing_msg, "🔍 正在讀取 PikPak 分享...")
-                if client.logged_in:
-                    await client.clean_pending()
+                # logged in at the start: files that need the account wait for a lost login instead of
+                # being reported as preview-only
+                account['login'] = client.logged_in
                 if only:
                     info = await client.link(only)
-                    todo = [{'id': only, 'name': info['name'], 'size': info['size'], 'path': []}]
+                    media = todo = [{'id': only, 'name': info['name'], 'size': info['size'], 'path': []}]
                 else:
                     media = _summary(await client.walk())['media']
                     todo = [f for f in media if not _already(f['id'], f['size'])]
                     stats['skipped'] = len(media) - len(todo)
+                if client.logged_in:
+                    try:
+                        await client.clean_pending(media)
+                    except LoginError as e:
+                        logger.warning(f'PikPak：清除留在雲端的檔案時登入失效: {e}')
                 total = len(todo)
                 total_bytes = sum(f['size'] for f in todo)
                 if not todo:
@@ -978,6 +1074,8 @@ class PikPakDownloader:
                         try:
                             left = await client.transfer_left()
                             failures = 0
+                        except LoginError:
+                            raise                       # via_account() waits for the login
                         except PikPakError as e:
                             failures += 1
                             logger.warning(f'PikPak 下載額度查詢失敗（連續第 {failures} 次）: {e}')
@@ -988,6 +1086,41 @@ class PikPakDownloader:
                     if account['wait']:
                         logger.info('PikPak 下載額度夠了，繼續下載')
                         account['wait'] = ''
+
+                async def wait_for_login(reason: str):
+                    """Called holding the account lock when the login stopped working: tries to log in again
+                    every LOGIN_POLL s (Firefox's login is read again each time, so opening mypikpak.com in
+                    Firefox is enough) until it works; files that need no account keep downloading. Copies
+                    left in the drive by the interrupted file are deleted afterwards. Raises NoRetry when
+                    「⏹ 停止等待」 is pressed."""
+                    logger.warning(f'PikPak 登入失效，帳號下載暫停，每 {LOGIN_POLL // 60} 分鐘重試登入: {reason}')
+                    while True:
+                        at = time.strftime('%H:%M', time.localtime(time.time() + LOGIN_POLL))
+                        account['wait'] = (
+                            f"⏸ PikPak 的登入失效了，需要帳號的檔案暫停下載\n（{reason[:300]}）\n"
+                            f"🔑 用 Firefox 打開 mypikpak.com 登入一下（或到影片庫的「🔑 登入檢查」頁看看）；"
+                            f"每 {LOGIN_POLL // 60} 分鐘試一次，登入恢復就自動繼續（下次 {at}）\n"
+                            "⏹ 不想等可以按「停止等待」，之後再傳一次連結會接著下載")
+                        try:
+                            await asyncio.wait_for(stop_wait.wait(), LOGIN_POLL)
+                        except asyncio.TimeoutError:
+                            pass
+                        if stop_wait.is_set():
+                            account['wait'], account['out'] = '', LOGIN_STOPPED_REASON
+                            logger.info('PikPak：停止等待登入')
+                            raise NoRetry(LOGIN_STOPPED_REASON)
+                        try:
+                            await client.relogin()
+                            break
+                        except PikPakError as e:
+                            reason = str(e)
+                            logger.info(f'PikPak 重新登入還是失敗: {reason}')
+                    account['wait'] = ''
+                    logger.info(f'PikPak 重新登入成功（{client.via}），繼續下載')
+                    try:
+                        await client.clean_pending(media)
+                    except LoginError as e:
+                        logger.warning(f'PikPak：清除留在雲端的檔案時登入又失效: {e}')
 
                 async def one(f):
                     async with sem:
@@ -1000,31 +1133,54 @@ class PikPakDownloader:
                             stats['bytes'] += n
 
                         async def via_account():
-                            """Save into the drive, download the whole file from there, delete the copy."""
+                            """Save into the drive, download the whole file from there, delete the copy;
+                            when the login stops working, wait for it (wait_for_login) and go on."""
                             async with account['lock']:            # one at a time: the drive holds 6 GB
-                                if account['out']:
-                                    raise NoRetry(account['out'])
-                                size = f['size']
-                                if size > ACCOUNT_MAX_FILE:
-                                    raise NoRetry(TOO_BIG_REASON)
-                                part = dest + '.part'
-                                need = size - (os.path.getsize(part) if os.path.exists(part) else 0)
-                                await wait_for_allowance(need, f['name'])
-                                if await client.space_left() < size:
-                                    await client.clean_pending()
-                                    if await client.space_left() < size:
-                                        raise NoRetry(NO_SPACE_REASON)
-                                own = await client.save(f['id'], f['name'], size)
+                                while True:
+                                    if account['out']:
+                                        raise NoRetry(account['out'])
+                                    try:
+                                        if not client.logged_in:
+                                            raise LoginError(client.account_error or 'PikPak 的登入失效了')
+                                        return await account_steps()
+                                    except LoginError as e:
+                                        await wait_for_login(str(e))
+
+                        async def account_steps():
+                            size = f['size']
+                            if size > ACCOUNT_MAX_FILE:
+                                raise NoRetry(TOO_BIG_REASON)
+                            part = dest + '.part'
+                            need = size - (os.path.getsize(part) if os.path.exists(part) else 0)
+                            await wait_for_allowance(need, f['name'])
+                            if await client.space_left() < size:
+                                await client.clean_pending(media)
+                                left = await client.space_left()
+                                if left < size and not account['trash_emptied']:     # once per download
+                                    account['trash_emptied'] = True
+                                    try:
+                                        await client.empty_trash()
+                                        logger.info('PikPak：雲端空間不夠，清空了資源回收桶')
+                                    except LoginError:
+                                        raise
+                                    except PikPakError as e:
+                                        logger.warning(f'PikPak：清空資源回收桶失敗: {e}')
+                                    left = await client.space_left()
+                                if left < size:
+                                    logger.warning(f"PikPak 雲端空間不夠：剩 {_gb(max(left, 0))}，"
+                                                   f"{f['name']} 要 {_gb(size)}")
+                                    raise NoRetry(NO_SPACE_REASON)
+                            own = await client.save(f['id'], f['name'], size)
+                            try:
                                 try:
-                                    try:
-                                        return await client.fetch(await client.own_link(own), dest, on_bytes, size)
-                                    except PreviewOnly as e:          # own files are whole: a real failure
-                                        raise PikPakError(f'下載不完整（{e.fraction * 100:.0f}%）')
-                                finally:
-                                    try:
-                                        await client.discard([own])
-                                    except PikPakError as e:          # stays in pikpak_pending.json
-                                        logger.warning(f"PikPak：雲端的 {f['name']} 刪除失敗，下次會再清: {e}")
+                                    return await client.fetch(await client.own_link(own), dest, on_bytes, size)
+                                except PreviewOnly as e:          # own files are whole: a real failure
+                                    raise PikPakError(f'下載不完整（{e.fraction * 100:.0f}%）')
+                            finally:
+                                try:
+                                    await client.discard([own])
+                                except PikPakError as e:          # stays in pikpak_pending.json
+                                    logger.warning(f"PikPak：雲端的 {f['name']} 刪除失敗，下次會再清: {e}")
 
                         for attempt in range(RETRIES):
                             if f['size'] and os.path.exists(dest) and os.path.getsize(dest) == f['size']:
@@ -1032,7 +1188,7 @@ class PikPakDownloader:
                                 break
                             try:
                                 info = await client.link(f['id'])       # fresh URL: they expire
-                                if info['preview'] < 1 and client.logged_in:
+                                if info['preview'] < 1 and account['login']:
                                     size = await via_account()
                                 elif info['preview'] < 1:
                                     raise PreviewOnly()     # (the API's 0.40 isn't the share actually served)

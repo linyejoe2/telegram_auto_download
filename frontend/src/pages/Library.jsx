@@ -80,14 +80,14 @@ function readView() {
   }
 }
 
-function Select({ value, onChange, children, label }) {
+function Select({ value, onChange, children, label, className = '' }) {
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <span className="text-neutral-400">{label}</span>
+    <label className={`flex items-center gap-2 text-sm max-sm:min-w-0 max-sm:flex-[1_1_40%] ${className}`}>
+      <span className="shrink-0 text-neutral-400">{label}</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="max-w-48 rounded-lg bg-neutral-800 px-2 py-1.5 outline-none ring-1 ring-white/10 focus:ring-accent"
+        className="min-w-0 max-w-48 rounded-lg bg-neutral-800 px-2 py-1.5 outline-none ring-1 ring-white/10 focus:ring-accent max-sm:max-w-none max-sm:flex-1"
       >
         {children}
       </select>
@@ -114,6 +114,7 @@ export default function Library({ guard, onLogout }) {
   const [dialog, setDialog] = useState(null) // PromptDialog props
   const [toast, setToast] = useState(null)
   const [sidebar, setSidebar] = useState(false) // mobile drawer
+  const [filtersOpen, setFiltersOpen] = useState(false) // phones: the filters fold away behind 「篩選」
   const [selecting, setSelecting] = useState(false) // multi-select mode
   const [selected, setSelected] = useState(() => new Set()) // ids
   const [bulk, setBulk] = useState(false) // BulkEditDialog open
@@ -676,6 +677,8 @@ export default function Library({ guard, onLogout }) {
   })
 
   const filtered = q || actor || series || label || rating || folder || shape || broken
+  const filterCount = [actor, series, label, rating, shape, broken].filter(Boolean).length // 「篩選」 badge
+  const fold = filtersOpen ? '' : 'max-sm:hidden' // phones: hidden until 「篩選」 is opened
   // folder counts of what is shown (影片 / 圖片 / both)
   const counted = useMemo(
     () => folders.map((f) => ({ ...f, videos: kind === 'photo' ? f.photos || 0 : kind === 'video' ? f.videos : f.videos + (f.photos || 0) })),
@@ -711,8 +714,8 @@ export default function Library({ guard, onLogout }) {
       )}
 
       <main className={`min-w-0 flex-1 px-4 ${selecting ? 'pb-36 select-none' : 'pb-16'}`} onPointerDown={onPointerDown}>
-        <header className="sticky top-0 z-10 -mx-4 mb-4 space-y-3 bg-neutral-950/90 px-4 py-3 backdrop-blur">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-10 -mx-4 mb-3 space-y-2 bg-neutral-950/90 px-4 py-2 backdrop-blur sm:mb-4 sm:space-y-3 sm:py-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button onClick={() => setSidebar(true)} className="rounded-lg bg-neutral-800 px-2.5 py-1.5 text-sm lg:hidden" aria-label="資料夾">
               📁
             </button>
@@ -723,7 +726,7 @@ export default function Library({ guard, onLogout }) {
             {processing > 0 && (
               <span className="hidden rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300 sm:inline">產生資訊/截圖中：{processing}</span>
             )}
-            <div className="ml-auto flex shrink-0 gap-2">
+            <div className="ml-auto flex shrink-0 gap-1.5 sm:gap-2">
               <div className="flex overflow-hidden rounded-lg ring-1 ring-white/10" role="group" aria-label="檢視方式">
                 <button
                   onClick={() => switchView('grid')}
@@ -747,14 +750,21 @@ export default function Library({ guard, onLogout }) {
                   </svg>
                 </button>
               </div>
-              <button onClick={rescan} disabled={busy} className="rounded-lg bg-neutral-800 px-3 py-1.5 text-sm hover:bg-neutral-700 disabled:opacity-50">
-                {busy ? '掃描中…' : '重新掃描'}
+              <button
+                onClick={rescan}
+                disabled={busy}
+                className="rounded-lg bg-neutral-800 px-2.5 py-1.5 text-sm hover:bg-neutral-700 disabled:opacity-50 sm:px-3"
+                title="重新掃描"
+                aria-label="重新掃描"
+              >
+                <span className="sm:hidden">{busy ? '…' : '↻'}</span>
+                <span className="max-sm:hidden">{busy ? '掃描中…' : '重新掃描'}</span>
               </button>
               <AppMenu onLogout={onLogout} />
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex overflow-hidden rounded-lg ring-1 ring-white/10" role="group" aria-label="顯示類型">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div className={`flex overflow-hidden rounded-lg ring-1 ring-white/10 ${fold}`} role="group" aria-label="顯示類型">
               {['video', 'photo', 'all'].map((k) => (
                 <button
                   key={k}
@@ -766,7 +776,7 @@ export default function Library({ guard, onLogout }) {
                 </button>
               ))}
             </div>
-            <div className="flex overflow-hidden rounded-lg ring-1 ring-white/10" role="group" aria-label="畫面方向">
+            <div className={`flex overflow-hidden rounded-lg ring-1 ring-white/10 ${fold}`} role="group" aria-label="畫面方向">
               {Object.entries(SHAPES).map(([k, s]) => (
                 <button
                   key={k || 'any'}
@@ -783,24 +793,39 @@ export default function Library({ guard, onLogout }) {
             <button
               onClick={() => (selecting ? exitSelect() : setSelecting(true))}
               aria-pressed={selecting}
-              className={`rounded-lg px-3 py-1.5 text-sm ${selecting ? 'bg-accent/80 text-white' : 'bg-neutral-800 hover:bg-neutral-700'}`}
+              className={`rounded-lg px-3 py-1.5 text-sm max-sm:-order-1 max-sm:px-2.5 ${selecting ? 'bg-accent/80 text-white' : 'bg-neutral-800 hover:bg-neutral-700'}`}
               title="選取多個項目來一起刪除、編輯主演 / 系列或嘗試合併（也可以 Ctrl / Shift + 點選）"
+              aria-label="選取"
             >
-              ☑ 選取
+              ☑<span className="max-sm:hidden"> 選取</span>
             </button>
             <input
               value={q}
               onChange={(e) => setParam('q', e.target.value)}
               placeholder="搜尋標題、主演、系列、標籤、描述、資料夾…"
-              className="min-w-56 flex-1 rounded-lg bg-neutral-800 px-3 py-1.5 text-sm outline-none ring-1 ring-white/10 focus:ring-accent"
+              className="min-w-0 flex-1 rounded-lg bg-neutral-800 px-3 py-1.5 text-sm outline-none ring-1 ring-white/10 focus:ring-accent max-sm:-order-3 sm:min-w-56"
             />
-            <Select label="主演" value={actor} onChange={(v) => setParam('actor', v)}>
+            <button
+              onClick={() => setFiltersOpen((o) => !o)}
+              aria-expanded={filtersOpen}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm max-sm:-order-2 sm:hidden ${
+                filtersOpen ? 'bg-white/15' : filterCount ? 'bg-accent/80 text-white' : 'bg-neutral-800'
+              }`}
+              title="篩選與排序"
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 6h16M7 12h10M10 18h4" />
+              </svg>
+              篩選{filterCount > 0 && <span className="rounded-full bg-white/25 px-1.5 text-xs">{filterCount}</span>}
+            </button>
+            {filtersOpen && <div className="hidden h-0 w-full max-sm:-order-1 max-sm:block" aria-hidden="true" />}
+            <Select className={fold} label="主演" value={actor} onChange={(v) => setParam('actor', v)}>
               <option value="">全部</option>
               {tags.actors.map((a) => (
                 <option key={a.name} value={a.name}>{`${a.name} (${a.count})`}</option>
               ))}
             </Select>
-            <Select label="系列" value={series} onChange={(v) => setParam('series', v)}>
+            <Select className={fold} label="系列" value={series} onChange={(v) => setParam('series', v)}>
               <option value="">全部</option>
               {tags.series.map((s) => (
                 <option key={s.name} value={s.name}>{`${s.name} (${s.count})`}</option>
@@ -809,7 +834,7 @@ export default function Library({ guard, onLogout }) {
             {series && (
               <button
                 onClick={() => renameSeries(series)}
-                className="flex items-center gap-1 rounded-lg bg-neutral-800 px-2.5 py-1.5 text-sm hover:bg-neutral-700"
+                className={`flex items-center gap-1 rounded-lg bg-neutral-800 px-2.5 py-1.5 text-sm hover:bg-neutral-700 ${fold}`}
                 title={`修改系列名稱「${series}」`}
                 aria-label="修改系列名稱"
               >
@@ -820,13 +845,13 @@ export default function Library({ guard, onLogout }) {
                 改名
               </button>
             )}
-            <Select label="標籤" value={label} onChange={(v) => setParam('label', v)}>
+            <Select className={fold} label="標籤" value={label} onChange={(v) => setParam('label', v)}>
               <option value="">全部</option>
               {(tags.labels || []).map((t) => (
                 <option key={t.name} value={t.name}>{`${t.name} (${t.count})`}</option>
               ))}
             </Select>
-            <Select label="評分" value={rating} onChange={(v) => setParam('rating', v)}>
+            <Select className={fold} label="評分" value={rating} onChange={(v) => setParam('rating', v)}>
               {Object.entries(RATINGS).map(([k, l]) => (
                 <option key={k || 'any'} value={k}>{l}</option>
               ))}
@@ -835,13 +860,13 @@ export default function Library({ guard, onLogout }) {
               <button
                 onClick={() => setParam('broken', broken ? '' : '1')}
                 aria-pressed={broken}
-                className={`rounded-lg px-3 py-1.5 text-sm ${broken ? 'bg-red-600/80 text-white' : 'bg-neutral-800 text-red-300 hover:bg-neutral-700'}`}
+                className={`rounded-lg px-3 py-1.5 text-sm ${fold} ${broken ? 'bg-red-600/80 text-white' : 'bg-neutral-800 text-red-300 hover:bg-neutral-700'}`}
                 title="只顯示不完整（後段讀不到畫面）或無法讀取的檔案，可以打開後按「⬇ 重新下載」"
               >
                 ⚠ 不正常 ({brokenCount})
               </button>
             )}
-            <Select label="排序" value={sort} onChange={(v) => setSort(v)}>
+            <Select className={fold} label="排序" value={sort} onChange={(v) => setSort(v)}>
               {Object.entries(SORTS).map(([k, s]) => (
                 <option key={k} value={k}>{s.label}</option>
               ))}
@@ -849,7 +874,7 @@ export default function Library({ guard, onLogout }) {
             {sort === 'random' && (
               <button
                 onClick={() => setSort('random', true)}
-                className="rounded-lg bg-neutral-800 px-2.5 py-1.5 text-sm hover:bg-neutral-700"
+                className={`rounded-lg bg-neutral-800 px-2.5 py-1.5 text-sm hover:bg-neutral-700 ${fold}`}
                 title="重新隨機排列"
                 aria-label="重新隨機排列"
               >
@@ -857,7 +882,7 @@ export default function Library({ guard, onLogout }) {
               </button>
             )}
             {filtered && (
-              <button onClick={() => setParams(kind === storedKind() ? {} : { kind }, { replace: true })} className="text-sm text-neutral-400 hover:text-white">
+              <button onClick={() => setParams(kind === storedKind() ? {} : { kind }, { replace: true })} className={`text-sm text-neutral-400 hover:text-white ${fold}`}>
                 清除篩選
               </button>
             )}

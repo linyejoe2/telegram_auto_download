@@ -1,5 +1,14 @@
 # ChangeLog
 
+## [3.21.0] - 2026-12-23 - PikPak Firefox-Only Login, Login Wait, Compact Mobile Filters
+### Changed
+- PikPak login is Firefox only (`downloaders/pikpak_downloader.py`, `config/config.py`, `library/server.py`, `Logins.jsx`, `api.js`, `AppMenu.jsx`): the `.env` `PIKPAK_ACCOUNT` / `PIKPAK_PASSWORD` / `PIKPAK_FIREFOX` support, `save_env_values()` / `env_file_path()`, the password routes (`/test`, `/account`, `/firefox`) and the 🔑 登入檢查 account form / 🔐 button / Firefox checkbox are removed (old `.env` lines are ignored); order is Firefox's login, saved Firefox-sourced tokens, Firefox's refresh token; `LoginError` when none works; the 登入檢查 PikPak card says how to log in
+- Web library on phones (`frontend/src/pages/Library.jsx`): the header is two rows (title / count / view switch / rescan / ☰, then search + 「篩選」 + ☑), the other filters are folded behind 「篩選」 (count badge when filters are on); sm and up unchanged
+### Fixed
+- PikPak downloads no longer skip the rest when Firefox refreshes its login mid-download (8/325 and 5/317 done in two real runs): `_relogin()` reads Firefox's newer login, and when no login works the files needing the account wait (「⏸ PikPak 的登入失效了…」, retry every 5 minutes, 「⏹ 停止等待」) instead of being reported 只開放預覽
+- 「PikPak 雲端空間不夠」 for dozens of files: `save()` now reads every page of the restore folder, reuses leftover copies (also 「name(1)」), waits longer for big files, and `clean_pending()` / `discard()` delete leftover copies (`pikpak_pending.json` v2 remembers the restore folders)
+- PikPak drive full of files in the trash (「剩 0.0 MB」 while the drive held only trashed videos): `discard()` now deletes for good with `files:batchDelete` alone and waits for PikPak's task (`_wait_task()`, `GET /drive/v1/tasks/{id}`; trash + delete sent back to back left copies in the trash), when the space is still short the trash is emptied once per download (`empty_trash()`, `PATCH /drive/v1/files/trash:empty`, also files deleted on the PikPak site), free space = limit - usage (the trash was counted twice)
+
 ## [3.20.0] - 2026-12-22 - Login Check Page And PikPak Login From Firefox
 ### Added
 - PikPak login without a password (`downloaders/pikpak_downloader.py`, new `downloaders/firefox_profile.py`): the login PikPak's web app keeps in Firefox (localStorage `credentials_…` + `deviceid`, read from a copy of Firefox's `data.sqlite`, built-in snappy decoder, works while Firefox runs) is used first, then tokens saved in `pikpak_session.json` (new format: `source`, `device`, `password_login_at`), then Firefox's refresh token, and the `.env` account / password only last and at most once per 10 minutes (logging in often got the account held for review); `.env` `PIKPAK_FIREFOX=0` turns the Firefox login off; tested end to end with a preview-only file (saved to the drive, downloaded whole, trashed and deleted)
